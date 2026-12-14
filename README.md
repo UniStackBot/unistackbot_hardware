@@ -1,33 +1,122 @@
 # unistackbot_hardware
 
-三个主站共用 [MasterBase](bus/README.md) 抽象。protocol 负责报文编解码，statemachine 管理设备状态。驱动源码保持零 ROS 依赖，工作区通过 ament 构建六个包。RobotSystem 在 [UniStackBot](https://github.com/UniStackBot/UniStackBot) 中完成 ros2_control 集成。
+**UniStackBot 生态的零 ROS 通用硬件驱动与总线主站仓库**：采用“**协议核心（Protocol） × 安全状态机（StateMachine） × 总线主站（Bus Master）**”三轴正交解耦设计，覆盖电机报文编解码、设备安全状态迁移与实时通信循环。
 
-| 目录 | 包 | 用途 |
+本仓库全部 6 个包保持 **100% 零 ROS 运行期源码依赖** 与 **0 编译告警**（`-Wall -Wextra -Wpedantic`）：
+- **既可脱离 ROS 独立调用与台架测试**（纯 C++17 硬件程序、板端固件对拍、离线协议与并发压测）；
+- **也可直接并入 [UniStackBot](https://github.com/UniStackBot/UniStackBot) 工作区**，由协议中立的 `RobotSystem` 通过 `BusConfigurator` 工厂自动装配进 `ros2_control`，支持 `position` / `velocity` / `effort` 多通道命令与非关节传感器（IMU / 六维力等）观测导出。
+
+```mermaid
+flowchart TB
+  RS["RobotSystem (位于 UniStackBot 主仓)<br/>ros2_control 硬件适配壳 · 协议中立"]
+  BUS["unistackbot_bus<br/>MasterBase / MasterFactory / BusConfigurator"]
+  PROTO["unistackbot_protocol<br/>BoardV1/V2 · DM Motor · Unitree IM"]
+  SM["unistackbot_statemachine<br/>CiA402 · DM · Unitree · BoardSafety"]
+  M1["unistackbot_serial<br/>RS-485 / 串口主站"]
+  M2["unistackbot_canfd<br/>SocketCAN / CAN-FD 主站"]
+  M3["unistackbot_udp_board<br/>UDP 集中式板卡主站"]
+
+  RS --> BUS
+  BUS --> PROTO
+  BUS --> SM
+  M1 --> BUS
+  M2 --> BUS
+  M3 --> BUS
+```
+
+---
+
+## 一、6 个核心包清单
+
+| 目录 | 包名 | 职责与关键实现 |
 |---|---|---|
-| bus | unistackbot_bus | 总线抽象与工厂 |
-| protocol | unistackbot_protocol | 编解码、协议注册及测试板 |
-| statemachine | unistackbot_statemachine | 安全状态机 |
-| serial_master | unistackbot_serial | 串口主站 |
-| canfd_master | unistackbot_canfd | SocketCAN 主站 |
-| udp_board_master | unistackbot_udp_board | UDP 板卡主站 |
+| [bus/](bus/README.md) | `unistackbot_bus` | `MasterBase` 抽象基类（支持关节与可选 `take_sensors()` 传感器快照）、主站注册工厂 `MasterFactory`、协议无关拓扑装配钩子 `BusConfigurator` |
+| `protocol/` | `unistackbot_protocol` | `ProtocolCore` 统一编解码接口与工厂，内置达妙电机（`dm_motor_core`）、宇树电机（`unitree_im_core`）、板卡二进制协议 V1/V2（`board_protocol`）及离线回环假板 `fake_board` |
+| `statemachine/` | `unistackbot_statemachine` | 中立设备状态枚举 `NeutralState`（`0=Unknown, 1=Ready, 2=Enabled, 3=QuickStop, 4=Fault`），内置 `CiA402Safety`、`DmSafety`、`UnitreeImSafety`、`BoardSafety`、`BoardChassisSafety` 及工厂 |
+| `serial_master/` | `unistackbot_serial` | RS-485 / 串口轮询主站（工厂键 `serial`），含帧同步 `Framer` 与完整离线仿真单测 |
+| `canfd_master/` | `unistackbot_canfd` | Linux SocketCAN / CAN-FD 主站（工厂键 `canfd`），支持双总线与 `vcan` 虚拟环回验证 |
+| `udp_board_master/` | `unistackbot_udp_board` | 双向 UDP 实时板卡主站（工厂键 `udp`），内聚板卡库存/槽位对账解析器（纯 C++ `yaml-cpp`），支持本机回环与 TSan 并发验证 |
 
-## 构建与验证
+> **扩展新总线 / 新电机协议原则**：只需实现新的 `ProtocolCore`、`NodeSafety` 或 `MasterBase` 子类并注册到对应工厂（及可选 `registerBusConfigurator()`），**无需修改 `RobotSystem` 或任何上层控制核心代码**。
 
-将本仓和 [unistackbot_common](https://github.com/UniStackBot/unistackbot_common) 并列放在工作区 src 下。工作区根目录执行构建，离线测试直接从本仓运行。非标准布局可将 UNISTACKBOT_COMMON_DIR 指向 common 仓库根目录。
+---
+
+## 二、构建与验证
+
+前置依赖：C++17 编译器、`yaml-cpp`；内部仅依赖 [unistackbot_common](https://github.com/UniStackBot/unistackbot_common)。
+
+### 1. 并入 ROS 2 Humble 工作区构建（全 6 包零告警）
+
+将 `unistackbot_common` 与本仓并列放在工作区 `src/` 下，在工作区根目录执行：
 
 ```bash
 source /opt/ros/humble/setup.bash
 colcon build --packages-up-to unistackbot_serial unistackbot_canfd unistackbot_udp_board
+```
+
+### 2. 脱离 ROS 的离线核心单测与回环验证
+
+在本仓根目录直接运行（非标准工作区布局可通过 `UNISTACKBOT_COMMON_DIR=/path/to/unistackbot_common` 指定路径）：
+
+```bash
 cd src/unistackbot_hardware
-g++ -std=c++17 -O2 -Iprotocol/include protocol/test/test_board_protocol_v2.cpp protocol/src/board_protocol.cpp -o /tmp/usb_protocol_v2
-/tmp/usb_protocol_v2
+
+# 板卡 V2 协议编解码单测
+g++ -std=c++17 -O2 -Iprotocol/include \
+  protocol/test/test_board_protocol_v2.cpp protocol/src/board_protocol.cpp \
+  -o /tmp/usb_protocol_v2 && /tmp/usb_protocol_v2
+
+# UDP 主站 V1/V2 回环、HAL 对拍、BoardSafety 与 TSan 并发测试
 bash udp_board_master/test/run_test_udp_v2.sh
-# 仅在已启用虚拟 vcan0 的隔离环境内运行
+
+# SocketCAN / CAN-FD 测试（仅在已创建隔离 vcan0 的环境内运行）
 bash canfd_master/test/run_canfd_test.sh vcan0 vcan0
 ```
 
-UDP 测试使用本机回环和 TSan，需要 yaml-cpp、可用的本机端口及 setarch 权限。
+> 说明：UDP 测试包含本机回环 RTT 统计与 ThreadSanitizer（TSan）检查，需要本机已安装 `libyaml-cpp-dev` 且具备可用本地端口。
 
-## 总线设计
+---
 
-[串口](docs/bus/rs485_master_design.md) · [SocketCAN](docs/bus/socketcan_master_design.md) · [UDP](docs/bus/udp_internal_bus_argument.md) · [时间同步](docs/bus/timesync_design.md) · [EtherCAT 设计预研](docs/bus/ethercat_master_design.md)
+## 三、总线与协议设计文档
+
+仓库内自带完整硬件总线设计说明：
+
+- [RS-485 / 串口主站设计](docs/bus/rs485_master_design.md)
+- [SocketCAN / CAN-FD 主站设计](docs/bus/socketcan_master_design.md)
+- [UDP 内部总线协议与架构论证](docs/bus/udp_internal_bus_argument.md)
+- [时钟同步与时间戳设计](docs/bus/timesync_design.md)
+- [EtherCAT 主站预研设计](docs/bus/ethercat_master_design.md)（当前工厂键占位预留）
+
+---
+
+## 四、目录结构
+
+```text
+unistackbot_hardware/
+├── LICENSE
+├── README.md
+├── docs/bus/                 # 总线架构与协议设计文档
+├── bus/                      # MasterBase / 工厂 / BusConfigurator
+├── protocol/                 # 协议编解码（DM / Unitree / Board V1&V2 / FakeBoard）
+├── statemachine/             # 安全状态机（CiA402 / DM / Unitree / BoardSafety）
+├── serial_master/            # 串口 / RS-485 主站
+├── canfd_master/             # SocketCAN / CAN-FD 主站
+└── udp_board_master/         # UDP 板卡主站与槽位装配器
+```
+
+---
+
+## 五、UniStackBot 生态仓库导航
+
+| 仓库 | 定位 |
+|---|---|
+| [unistackbot_common](https://github.com/UniStackBot/unistackbot_common) | 零 ROS 实时基础组件与 ABI v5 控制算法契约 |
+| [unistackbot_interfaces](https://github.com/UniStackBot/unistackbot_interfaces) | ROS 2 消息、服务与动作定义 |
+| [unistackbot_hardware](https://github.com/UniStackBot/unistackbot_hardware)（本仓） | 零 ROS 硬件总线、电机协议与安全状态机 |
+| [unistackbot_robots](https://github.com/UniStackBot/unistackbot_robots) | 开源多形态机器人 URDF / MuJoCo 模型资产 |
+| [UniStackBot](https://github.com/UniStackBot/UniStackBot) | 控制框架主仓（UnifiedController、仿真、统一启动与全栈验收） |
+| [unistackbot_algorithms](https://github.com/UniStackBot/unistackbot_algorithms) | 官方通用运动学与参考求解器 |
+
+## 许可证
+
+本仓库代码采用 [Apache-2.0](LICENSE) 许可证。
