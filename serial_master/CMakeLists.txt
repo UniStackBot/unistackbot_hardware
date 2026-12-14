@@ -1,15 +1,16 @@
-cmake_minimum_required(VERSION 3.8)
-project(unistackbot_serial)
+cmake_minimum_required(VERSION 3.16)
+project(unistackbot_serial VERSION 0.1.0 LANGUAGES CXX)
 
-if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-	add_compile_options(-Wall -Wextra -Wpedantic)
+include(CMakePackageConfigHelpers)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  add_compile_options(-Wall -Wextra -Wpedantic)
 endif()
 
 find_package(unistackbot_common REQUIRED)
-find_package(ament_cmake REQUIRED)
 find_package(unistackbot_protocol REQUIRED)
 find_package(unistackbot_statemachine REQUIRED)
 find_package(unistackbot_bus REQUIRED)
+find_package(Threads REQUIRED)
 
 # 串口总线骨架 (2026-09-24 切片1步3-4): 五件套 IO 层 + SerialMaster (MasterBase 实现)。
 add_library(${PROJECT_NAME}
@@ -23,24 +24,27 @@ target_include_directories(${PROJECT_NAME} PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>
 )
-target_link_libraries(${PROJECT_NAME} unistackbot_common::unistackbot_common
+target_link_libraries(${PROJECT_NAME} PUBLIC
+  unistackbot_common::unistackbot_common
   unistackbot_protocol::unistackbot_protocol
   unistackbot_statemachine::unistackbot_statemachine
   unistackbot_bus::unistackbot_bus
-  pthread
+  Threads::Threads
 )
-install(TARGETS ${PROJECT_NAME} EXPORT export_${PROJECT_NAME}
-  ARCHIVE DESTINATION lib
-  LIBRARY DESTINATION lib
-)
+
+install(TARGETS ${PROJECT_NAME} EXPORT ${PROJECT_NAME}Targets
+  ARCHIVE DESTINATION lib LIBRARY DESTINATION lib)
 install(DIRECTORY include/ DESTINATION include)
-ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET)
-ament_export_include_directories(include)
-ament_export_dependencies(unistackbot_common unistackbot_protocol unistackbot_statemachine unistackbot_bus)
+install(FILES package.xml DESTINATION share/${PROJECT_NAME})
 
-if(BUILD_TESTING)
-	find_package(ament_lint_auto REQUIRED)
-	ament_lint_auto_find_test_dependencies()
-endif()
-
-ament_package()
+set(config_dir lib/cmake/${PROJECT_NAME})
+configure_package_config_file(cmake/${PROJECT_NAME}Config.cmake.in
+  ${PROJECT_NAME}Config.cmake INSTALL_DESTINATION ${config_dir})
+write_basic_package_version_file(${PROJECT_NAME}ConfigVersion.cmake
+  COMPATIBILITY SameMajorVersion)
+install(EXPORT ${PROJECT_NAME}Targets NAMESPACE ${PROJECT_NAME}::
+  DESTINATION ${config_dir})
+install(FILES
+  "${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}Config.cmake"
+  "${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}ConfigVersion.cmake"
+  DESTINATION ${config_dir})

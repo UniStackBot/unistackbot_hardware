@@ -4,20 +4,17 @@
   <name>unistackbot_canfd</name>
   <version>0.1.0</version>
   <description>SocketCAN 总线主站 (MasterBase 第二实现): 经典+FD 双模, 排空-发送泵, CAN ID 路由, BUSOFF 急停。设计见 docs/bus/socketcan_master_design.md。</description>
-  <maintainer email="todo@todo.todo">UniStackBot</maintainer>
-  <license>TODO: Declaration of license</license>
+  <maintainer email="maintainers@unistackbot.org">UniStackBot Maintainers</maintainer>
+  <license>Apache-2.0</license>
 
-  <buildtool_depend>ament_cmake</buildtool_depend>
+  <buildtool_depend>cmake</buildtool_depend>
   <depend>unistackbot_common</depend>
 
   <depend>unistackbot_protocol</depend>
   <depend>unistackbot_statemachine</depend>
   <depend>unistackbot_bus</depend>
 
-  <test_depend>ament_lint_auto</test_depend>
-  <test_depend>ament_lint_common</test_depend>
-
   <export>
-    <build_type>ament_cmake</build_type>
+    <build_type>cmake</build_type>
   </export>
 </package>

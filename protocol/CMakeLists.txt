@@ -1,11 +1,10 @@
-cmake_minimum_required(VERSION 3.8)
-project(unistackbot_protocol)
+cmake_minimum_required(VERSION 3.16)
+project(unistackbot_protocol VERSION 0.1.0 LANGUAGES CXX)
 
-if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-	add_compile_options(-Wall -Wextra -Wpedantic)
+include(CMakePackageConfigHelpers)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  add_compile_options(-Wall -Wextra -Wpedantic)
 endif()
-
-find_package(ament_cmake REQUIRED)
 
 # 纯协议库 (2026-09-24 开包+切片1落地): 协议内芯(一芯三面)+中立机(粗态)+工厂注册表。
 # 零 ROS 依赖——核心文件纯 std, g++ 直编离线测 (同 ulog/algorithm 先例, 见 test/)。
@@ -18,23 +17,26 @@ add_library(${PROJECT_NAME}
   src/board_protocol.cpp
   src/fake_board.cpp
 )
-set_target_properties(${PROJECT_NAME} PROPERTIES POSITION_INDEPENDENT_CODE ON)   # 2026-11-02: 首个 .so 消费者 (udp_board_system 插件) 要求静态库对象 PIC
+set_target_properties(${PROJECT_NAME} PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_compile_features(${PROJECT_NAME} PUBLIC cxx_std_17)
 target_include_directories(${PROJECT_NAME} PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>
 )
-install(TARGETS ${PROJECT_NAME} EXPORT export_${PROJECT_NAME}
-  ARCHIVE DESTINATION lib
-  LIBRARY DESTINATION lib
-)
+
+install(TARGETS ${PROJECT_NAME} EXPORT ${PROJECT_NAME}Targets
+  ARCHIVE DESTINATION lib LIBRARY DESTINATION lib)
 install(DIRECTORY include/ DESTINATION include)
-ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET)
-ament_export_include_directories(include)
+install(FILES package.xml DESTINATION share/${PROJECT_NAME})
 
-if(BUILD_TESTING)
-	find_package(ament_lint_auto REQUIRED)
-	ament_lint_auto_find_test_dependencies()
-endif()
-
-ament_package()
+set(config_dir lib/cmake/${PROJECT_NAME})
+configure_package_config_file(cmake/${PROJECT_NAME}Config.cmake.in
+  ${PROJECT_NAME}Config.cmake INSTALL_DESTINATION ${config_dir})
+write_basic_package_version_file(${PROJECT_NAME}ConfigVersion.cmake
+  COMPATIBILITY SameMajorVersion)
+install(EXPORT ${PROJECT_NAME}Targets NAMESPACE ${PROJECT_NAME}::
+  DESTINATION ${config_dir})
+install(FILES
+  "${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}Config.cmake"
+  "${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}ConfigVersion.cmake"
+  DESTINATION ${config_dir})

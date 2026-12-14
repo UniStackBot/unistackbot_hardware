@@ -2,6 +2,8 @@
 
 **UniStackBot 生态的零 ROS 通用硬件驱动与总线主站仓库**：采用“**协议核心（Protocol） × 安全状态机（StateMachine） × 总线主站（Bus Master）**”三轴正交解耦设计，覆盖电机报文编解码、设备安全状态迁移与实时通信循环。
 
+[纯 CMake 独立构建](scripts/build_standalone.sh) 和 [安装后离线验证](scripts/test_offline.sh) 的命令见下方构建与验证章节。
+
 本仓库全部 6 个包保持 **100% 零 ROS 运行期源码依赖** 与 **0 编译告警**（`-Wall -Wextra -Wpedantic`）：
 - **既可脱离 ROS 独立调用与台架测试**（纯 C++17 硬件程序、板端固件对拍、离线协议与并发压测）；
 - **也可直接并入 [UniStackBot](https://github.com/UniStackBot/UniStackBot) 工作区**，由协议中立的 `RobotSystem` 通过 `BusConfigurator` 工厂自动装配进 `ros2_control`，支持 `position` / `velocity` / `effort` 多通道命令与非关节传感器（IMU / 六维力等）观测导出。
@@ -45,7 +47,22 @@ flowchart TB
 
 前置依赖：C++17 编译器、`yaml-cpp`；内部仅依赖 [unistackbot_common](https://github.com/UniStackBot/unistackbot_common)。
 
-### 1. 并入 ROS 2 Humble 工作区构建（全 6 包零告警）
+### 1. 纯 CMake 独立安装（无需 ROS）
+
+需要 CMake 3.16 以上版本、G++ 和 libyaml-cpp-dev。在本仓根目录执行，假设同级目录有 common 仓。
+
+```bash
+prefix=$(mktemp -d)
+cmake -S ../unistackbot_common/unistackbot_common -B "$prefix/build-common" -DCMAKE_INSTALL_PREFIX="$prefix"
+cmake --build "$prefix/build-common" -j4
+cmake --install "$prefix/build-common"
+scripts/build_standalone.sh --common-prefix "$prefix" --prefix "$prefix"
+scripts/test_offline.sh "$prefix"
+```
+
+已有 common 安装时，可直接调用 [build_standalone.sh](scripts/build_standalone.sh)。两个前缀可以不同，此时 [test_offline.sh](scripts/test_offline.sh) 的两个参数依次为硬件和 common 安装目录。消费方将两者加入 CMAKE_PREFIX_PATH，使用 `find_package(unistackbot_serial CONFIG REQUIRED)` 和 `target_link_libraries(app PRIVATE unistackbot_serial::unistackbot_serial)`。其他包沿用相同命名规则。硬件包通过 CMake 查找，默认不会出现在 `ros2 pkg prefix` 中。请从安装前缀直接启动虚拟板程序，路径为 `lib/unistackbot_udp_board/fake_board_daemon`。
+
+### 2. 并入 ROS 2 Humble 工作区构建（全 6 包零告警）
 
 将 `unistackbot_common` 与本仓并列放在工作区 `src/` 下，在工作区根目录执行：
 
@@ -54,9 +71,9 @@ source /opt/ros/humble/setup.bash
 colcon build --packages-up-to unistackbot_serial unistackbot_canfd unistackbot_udp_board
 ```
 
-### 2. 脱离 ROS 的离线核心单测与回环验证
+### 3. 脱离 ROS 的离线核心单测与回环验证
 
-在本仓根目录直接运行（非标准工作区布局可通过 `UNISTACKBOT_COMMON_DIR=/path/to/unistackbot_common` 指定路径）：
+在工作区根目录运行（非标准工作区布局可通过 `UNISTACKBOT_COMMON_DIR=/path/to/unistackbot_common` 指定路径）：
 
 ```bash
 cd src/unistackbot_hardware
@@ -95,6 +112,7 @@ bash canfd_master/test/run_canfd_test.sh vcan0 vcan0
 unistackbot_hardware/
 ├── LICENSE
 ├── README.md
+├── scripts/                  # 独立构建和安装后测试
 ├── docs/bus/                 # 总线架构与协议设计文档
 ├── bus/                      # MasterBase / 工厂 / BusConfigurator
 ├── protocol/                 # 协议编解码（DM / Unitree / Board V1&V2 / FakeBoard）

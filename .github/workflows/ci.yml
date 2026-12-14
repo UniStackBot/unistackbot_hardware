@@ -1,0 +1,46 @@
+name: CI
+"on":
+  push:
+    branches: [unistackbot_22.04]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        shell: bash
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: 2
+      MAKEFLAGS: -j2
+    steps:
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake g++ libeigen3-dev libyaml-cpp-dev
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: src/unistackbot_hardware
+      - name: Check local Markdown links
+        run: |
+          python3 src/unistackbot_hardware/.github/check_links.py
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: src/unistackbot_common
+          repository: UniStackBot/unistackbot_common
+          ref: unistackbot_22.04
+      - name: Install common libraries
+        run: |
+          for pkg in unistackbot_common unistackbot_contract; do
+            cmake -S "src/unistackbot_common/$pkg" -B "build/$pkg" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PWD/install"
+            cmake --build "build/$pkg"
+            cmake --install "build/$pkg"
+          done
+      - name: Build and test installed drivers
+        run: |
+          export CXXFLAGS=-Werror
+          src/unistackbot_hardware/scripts/build_standalone.sh --common-prefix "$PWD/install" --prefix "$PWD/install"
+          src/unistackbot_hardware/scripts/test_offline.sh "$PWD/install"
