@@ -139,6 +139,10 @@ unistackbot_hardware/
 
 本仓库代码采用 [Apache-2.0](LICENSE) 许可证。
 
-## 硬件预设
+## 按机型选择硬件预设
 
-[CAN FD](bus/config/templates/canfd.yaml)、[串口](bus/config/templates/serial.yaml) 和 [UDP 板](bus/config/templates/udp_board.yaml) 模板安装到 `share/unistackbot_bus/config/templates`。产品团队在单机 hardware 文件中使用 `extends: package://unistackbot_bus/config/templates/canfd.yaml` 并覆盖端点。模板仅示范字段，实机还需在模型中提供总线协议、节点和关节映射。`disabled_hold_policy` 填充未显式设置的逐关节 `disabled_policy`，请按机构逐项核对。见[配置手册](https://github.com/UniStackBot/UniStackBot/blob/unistackbot_22.04/docs/guides/controller_config_guide.md)。
+`bus/config/robots/<robot>/<profile>.yaml` 将总线、RobotSystem 参数与软限位放在同一文件里，安装到 `share/unistackbot_bus/config/robots/`。默认配置见 [Piper](bus/config/robots/piper/default.yaml)、[StationLite](bus/config/robots/stationlite/default.yaml)、[R1 Pro](bus/config/robots/r1_pro/default.yaml) 和 [G1](bus/config/robots/g1/default.yaml)。
+
+`limits` 作用于所有后端。`bus` 和 `robot_system` 仅在 `backend:=real` 生效。示例端点需要按现场接线确认，也可用 overlay 替换。`disabled_hold_policy` 填充未显式设置的逐关节 `disabled_policy`，请按机构复核。真实模型仍须提供协议、节点与关节映射。
+
+同机型可在 default.yaml 旁新增 udp.yaml 或 serial.yaml，使用 `extends: default.yaml` 继承，覆盖总线类型与端点。重新安装后用 `hardware_profile:=serial` 选择。详见[配置手册](https://github.com/UniStackBot/UniStackBot/blob/unistackbot_22.04/docs/guides/controller_config_guide.md)。

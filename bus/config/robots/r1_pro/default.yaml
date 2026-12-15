@@ -1,0 +1,69 @@
+schema: unistackbot.hardware/1
+
+# bus 和 robot_system 仅在 backend:=real 生效。
+# 端口为示例，部署时请按现场接线修改或通过 overlay 覆盖。
+bus:
+  type: canfd
+  endpoint: can0
+
+robot_system:
+  export_bus_state: false
+  disabled_hold_policy: hold_position
+
+# 所有后端均生效。只填写相对 URDF 收紧或补充的关节，留空沿用 URDF 限位。
+limits:
+  steer_motor_joint1:
+    max_step_delta: 0.012
+  steer_motor_joint2:
+    max_step_delta: 0.012
+  steer_motor_joint3:
+    max_step_delta: 0.012
+
+  wheel_motor_joint1:
+    max_velocity: 30.0
+    max_step_delta: 0.1
+  wheel_motor_joint2:
+    max_velocity: 30.0
+    max_step_delta: 0.1
+  wheel_motor_joint3:
+    max_velocity: 30.0
+    max_step_delta: 0.1
+
+  left_arm_joint1:
+    max_step_delta: 0.0142418
+  left_arm_joint2:
+    max_step_delta: 0.0142418
+  left_arm_joint3:
+    max_step_delta: 0.0167552
+  left_arm_joint4:
+    max_step_delta: 0.0167552
+  left_arm_joint5:
+    max_step_delta: 0.020944
+  left_arm_joint6:
+    max_step_delta: 0.020944
+  left_arm_joint7:
+    max_step_delta: 0.020944
+
+  right_arm_joint1:
+    max_step_delta: 0.0142418
+  right_arm_joint2:
+    max_step_delta: 0.0142418
+  right_arm_joint3:
+    max_step_delta: 0.0167552
+  right_arm_joint4:
+    max_step_delta: 0.0167552
+  right_arm_joint5:
+    max_step_delta: 0.020944
+  right_arm_joint6:
+    max_step_delta: 0.020944
+  right_arm_joint7:
+    max_step_delta: 0.020944
+
+  torso_joint1:
+    max_step_delta: 0.005
+  torso_joint2:
+    max_step_delta: 0.005
+  torso_joint3:
+    max_step_delta: 0.005
+  torso_joint4:
+    max_step_delta: 0.005

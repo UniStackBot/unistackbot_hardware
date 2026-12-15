@@ -1,0 +1,14 @@
+schema: unistackbot.hardware/1
+
+# bus 和 robot_system 仅在 backend:=real 生效。
+# 端口为示例，部署时请按现场接线修改或通过 overlay 覆盖。
+bus:
+  type: udp
+  endpoint: 127.0.0.1:39001:39002
+
+robot_system:
+  export_bus_state: false
+  disabled_hold_policy: hold_position
+
+# 所有后端均生效。只填写相对 URDF 收紧或补充的关节，留空沿用 URDF 限位。
+limits: {}
