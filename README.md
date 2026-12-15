@@ -138,3 +138,7 @@ unistackbot_hardware/
 ## 许可证
 
 本仓库代码采用 [Apache-2.0](LICENSE) 许可证。
+
+## 硬件预设
+
+[CAN FD](bus/config/templates/canfd.yaml)、[串口](bus/config/templates/serial.yaml) 和 [UDP 板](bus/config/templates/udp_board.yaml) 模板安装到 `share/unistackbot_bus/config/templates`。产品团队在单机 hardware 文件中使用 `extends: package://unistackbot_bus/config/templates/canfd.yaml` 并覆盖端点。模板仅示范字段，实机还需在模型中提供总线协议、节点和关节映射。`disabled_hold_policy` 填充未显式设置的逐关节 `disabled_policy`，请按机构逐项核对。见[配置手册](https://github.com/UniStackBot/UniStackBot/blob/unistackbot_22.04/docs/guides/controller_config_guide.md)。

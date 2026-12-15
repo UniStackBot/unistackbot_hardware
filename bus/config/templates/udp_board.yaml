@@ -1,0 +1,6 @@
+schema: unistackbot.hardware/1
+bus: {type: udp, endpoint: "127.0.0.1:39001:39002"}
+robot_system:
+  export_bus_state: false
+  disabled_hold_policy: hold_position
+xacro_args: {headless: true}

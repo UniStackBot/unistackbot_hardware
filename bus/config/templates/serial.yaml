@@ -1,0 +1,6 @@
+schema: unistackbot.hardware/1
+bus: {type: serial, endpoint: "/dev/ttyUSB0"}
+robot_system:
+  export_bus_state: false
+  disabled_hold_policy: hold_position
+xacro_args: {headless: true}

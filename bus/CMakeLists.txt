@@ -43,3 +43,5 @@ install(FILES
   "${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}Config.cmake"
   "${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}ConfigVersion.cmake"
   DESTINATION ${config_dir})
+
+install(DIRECTORY config DESTINATION share/${PROJECT_NAME})
