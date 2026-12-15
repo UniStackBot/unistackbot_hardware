@@ -6,6 +6,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   add_compile_options(-Wall -Wextra -Wpedantic)
 endif()
 
+find_package(yaml-cpp REQUIRED)
 find_package(unistackbot_protocol REQUIRED)
 find_package(unistackbot_statemachine REQUIRED)
 
@@ -15,6 +16,7 @@ find_package(unistackbot_statemachine REQUIRED)
 # 子类: SerialMaster 随切片1步4 (串口泵骨架) 落地并在 master_factory.cpp 注册 "serial"。
 add_library(${PROJECT_NAME}
   src/master_factory.cpp
+  src/hardware_config.cpp
 )
 set_target_properties(${PROJECT_NAME} PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_compile_features(${PROJECT_NAME} PUBLIC cxx_std_17)
@@ -22,6 +24,7 @@ target_include_directories(${PROJECT_NAME} PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>
 )
+target_link_libraries(${PROJECT_NAME} PRIVATE yaml-cpp)
 target_link_libraries(${PROJECT_NAME} PUBLIC
   unistackbot_protocol::unistackbot_protocol
   unistackbot_statemachine::unistackbot_statemachine

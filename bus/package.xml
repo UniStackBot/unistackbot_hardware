@@ -8,6 +8,7 @@
   <license>Apache-2.0</license>
 
   <buildtool_depend>cmake</buildtool_depend>
+  <depend>yaml-cpp</depend>
   <depend>unistackbot_protocol</depend>
   <depend>unistackbot_statemachine</depend>
 

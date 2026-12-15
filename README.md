@@ -143,6 +143,29 @@ unistackbot_hardware/
 
 `bus/config/robots/<robot>/<profile>.yaml` 将总线、RobotSystem 参数与软限位放在同一文件里，安装到 `share/unistackbot_bus/config/robots/`。默认配置见 [Piper](bus/config/robots/piper/default.yaml)、[StationLite](bus/config/robots/stationlite/default.yaml)、[R1 Pro](bus/config/robots/r1_pro/default.yaml) 和 [G1](bus/config/robots/g1/default.yaml)。
 
-`limits` 作用于所有后端。`bus` 和 `robot_system` 仅在 `backend:=real` 生效。示例端点需要按现场接线确认，也可用 overlay 替换。`disabled_hold_policy` 填充未显式设置的逐关节 `disabled_policy`，请按机构复核。真实模型仍须提供协议、节点与关节映射。
+四份 `unistackbot.hardware/2` 配置是接线示例。Piper 使用一条 CAN，StationLite 两条，R1 Pro 四条，G1 按腿部与上身分两条。端口、协议、物理地址、增益和调度必须在接入现场前复核。`limits` 对所有后端生效，真实总线装配只用于 real 或独立硬件程序。
 
-同机型可在 default.yaml 旁新增 udp.yaml 或 serial.yaml，使用 `extends: default.yaml` 继承，覆盖总线类型与端点。重新安装后用 `hardware_profile:=serial` 选择。详见[配置手册](https://github.com/UniStackBot/UniStackBot/blob/unistackbot_22.04/docs/guides/controller_config_guide.md)。
+### 无 ROS 加载
+
+链接 `unistackbot_bus::unistackbot_bus` 以及实际使用的主站库，包含 [hardware_config.hpp](bus/include/unistackbot_bus/hardware_config.hpp)、[master_factory.hpp](bus/include/unistackbot_bus/master_factory.hpp) 和对应主站头。下面示例面向已确认接线的 CAN 配置，外层函数传入 path 并持有 `std::vector<std::unique_ptr<unistackbot_bus::MasterBase>> masters`。仅在启动阶段注册一次工厂。
+
+```cpp
+using namespace unistackbot_bus;
+HardwareConfigDocument doc;
+std::string error;
+if (!loadHardwareConfigFile(path, doc, error)) throw std::runtime_error(error);
+if (!unistackbot_canfd::registerToMasterFactory()) throw std::runtime_error("CAN registration failed");
+for (const auto & entry : doc.buses) {
+    ResolvedBusTopology topology;
+    auto configure = findBusConfigurator(entry.raw.bus);
+    if (!(configure ? configure : defaultConfigureBus)(entry.raw, topology, error))
+        throw std::runtime_error(error);
+    auto master = createMaster(entry.raw.bus);
+    if (!master || !master->start(topology.config)) throw std::runtime_error(entry.name);
+    masters.push_back(std::move(master));
+}
+```
+
+切换驱动时注册相应工厂和装配器，UDP 使用 configureUdpBoard。实际应用须在异常和退出时停止已启动主站。加载器只构造 RawBusSpec，不启动总线。独立应用需自行执行运动权限、禁动保持和命令限幅，保留装配产生的映射及 disabled_policy。URDF 对账与 ROS 命令门控由主框架完成。
+
+加载器读取 hardware/2，支持同版本相对路径继承。`package://` 引用按 COLCON_PREFIX_PATH、CMAKE_PREFIX_PATH 和 AMENT_PREFIX_PATH 查找安装目录。独立安装时把安装根加入 CMAKE_PREFIX_PATH。详见[配置手册](https://github.com/UniStackBot/UniStackBot/blob/unistackbot_22.04/docs/guides/controller_config_guide.md)和[离线测试](bus/test/test_hardware_config.cpp)。

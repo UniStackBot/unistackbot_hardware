@@ -1,69 +1,247 @@
-schema: unistackbot.hardware/1
+# 示例端口、协议、地址及调度仅在 backend:=real 生效，接线前须按设备核对。
+# limits 对所有后端生效，未覆盖的限位来自 URDF。
+schema: unistackbot.hardware/2
 
-# bus 和 robot_system 仅在 backend:=real 生效。
-# 端口为示例，部署时请按现场接线修改或通过 overlay 覆盖。
-bus:
-  type: canfd
-  endpoint: can0
+buses:
+  left_arm_can:
+    backend: canfd
+    endpoint: can0
+    rate_hz: 500
+    scheduling:
+      thread_priority: 90
+      cpu_affinity: 2
+  right_arm_can:
+    backend: canfd
+    endpoint: can1
+    rate_hz: 500
+    scheduling:
+      thread_priority: 90
+      cpu_affinity: 3
+  torso_can:
+    backend: canfd
+    endpoint: can2
+    rate_hz: 500
+    scheduling:
+      thread_priority: 90
+      cpu_affinity: 4
+  chassis_can:
+    backend: canfd
+    endpoint: can3
+    rate_hz: 500
+    scheduling:
+      thread_priority: 90
+      cpu_affinity: 5
 
-robot_system:
-  export_bus_state: false
-  disabled_hold_policy: hold_position
+device_profiles:
+  arm:
+    protocol: dm4310
+    statemachine: dm4310
+    ratio: 1.0
+    disabled_policy: hold_position
+  torso:
+    protocol: dm4340
+    statemachine: dm4340
+    ratio: 1.0
+    disabled_policy: hold_position
+  steer:
+    protocol: dm4310
+    statemachine: dm4310
+    ratio: 1.0
+    disabled_policy: hold_position
+  drive:
+    protocol: dm4310
+    statemachine: dm4310
+    ratio: 1.0
+    disabled_policy: stop
 
-# 所有后端均生效。只填写相对 URDF 收紧或补充的关节，留空沿用 URDF 限位。
-limits:
-  steer_motor_joint1:
-    max_step_delta: 0.012
-  steer_motor_joint2:
-    max_step_delta: 0.012
-  steer_motor_joint3:
-    max_step_delta: 0.012
-
-  wheel_motor_joint1:
-    max_velocity: 30.0
-    max_step_delta: 0.1
-  wheel_motor_joint2:
-    max_velocity: 30.0
-    max_step_delta: 0.1
-  wheel_motor_joint3:
-    max_velocity: 30.0
-    max_step_delta: 0.1
-
-  left_arm_joint1:
-    max_step_delta: 0.0142418
-  left_arm_joint2:
-    max_step_delta: 0.0142418
-  left_arm_joint3:
-    max_step_delta: 0.0167552
-  left_arm_joint4:
-    max_step_delta: 0.0167552
-  left_arm_joint5:
-    max_step_delta: 0.020944
-  left_arm_joint6:
-    max_step_delta: 0.020944
-  left_arm_joint7:
-    max_step_delta: 0.020944
-
-  right_arm_joint1:
-    max_step_delta: 0.0142418
-  right_arm_joint2:
-    max_step_delta: 0.0142418
-  right_arm_joint3:
-    max_step_delta: 0.0167552
-  right_arm_joint4:
-    max_step_delta: 0.0167552
-  right_arm_joint5:
-    max_step_delta: 0.020944
-  right_arm_joint6:
-    max_step_delta: 0.020944
-  right_arm_joint7:
-    max_step_delta: 0.020944
-
-  torso_joint1:
-    max_step_delta: 0.005
-  torso_joint2:
-    max_step_delta: 0.005
-  torso_joint3:
-    max_step_delta: 0.005
-  torso_joint4:
-    max_step_delta: 0.005
+parts:
+  left_arm:
+    bus: left_arm_can
+    profile: arm
+    joints:
+      left_arm_joint1:
+        address:
+          id: 1
+          can_send_id: 0x01
+          can_recv_id: 0x11
+        limits:
+          max_step_delta: 0.0142418
+      left_arm_joint2:
+        address:
+          id: 2
+          can_send_id: 0x02
+          can_recv_id: 0x12
+        limits:
+          max_step_delta: 0.0142418
+      left_arm_joint3:
+        address:
+          id: 3
+          can_send_id: 0x03
+          can_recv_id: 0x13
+        limits:
+          max_step_delta: 0.0167552
+      left_arm_joint4:
+        address:
+          id: 4
+          can_send_id: 0x04
+          can_recv_id: 0x14
+        limits:
+          max_step_delta: 0.0167552
+      left_arm_joint5:
+        address:
+          id: 5
+          can_send_id: 0x05
+          can_recv_id: 0x15
+        limits:
+          max_step_delta: 0.020944
+      left_arm_joint6:
+        address:
+          id: 6
+          can_send_id: 0x06
+          can_recv_id: 0x16
+        limits:
+          max_step_delta: 0.020944
+      left_arm_joint7:
+        address:
+          id: 7
+          can_send_id: 0x07
+          can_recv_id: 0x17
+        limits:
+          max_step_delta: 0.020944
+  right_arm:
+    bus: right_arm_can
+    profile: arm
+    joints:
+      right_arm_joint1:
+        address:
+          id: 1
+          can_send_id: 0x01
+          can_recv_id: 0x11
+        limits:
+          max_step_delta: 0.0142418
+      right_arm_joint2:
+        address:
+          id: 2
+          can_send_id: 0x02
+          can_recv_id: 0x12
+        limits:
+          max_step_delta: 0.0142418
+      right_arm_joint3:
+        address:
+          id: 3
+          can_send_id: 0x03
+          can_recv_id: 0x13
+        limits:
+          max_step_delta: 0.0167552
+      right_arm_joint4:
+        address:
+          id: 4
+          can_send_id: 0x04
+          can_recv_id: 0x14
+        limits:
+          max_step_delta: 0.0167552
+      right_arm_joint5:
+        address:
+          id: 5
+          can_send_id: 0x05
+          can_recv_id: 0x15
+        limits:
+          max_step_delta: 0.020944
+      right_arm_joint6:
+        address:
+          id: 6
+          can_send_id: 0x06
+          can_recv_id: 0x16
+        limits:
+          max_step_delta: 0.020944
+      right_arm_joint7:
+        address:
+          id: 7
+          can_send_id: 0x07
+          can_recv_id: 0x17
+        limits:
+          max_step_delta: 0.020944
+  torso:
+    bus: torso_can
+    profile: torso
+    joints:
+      torso_joint1:
+        address:
+          id: 1
+          can_send_id: 0x01
+          can_recv_id: 0x11
+        limits:
+          max_step_delta: 0.005
+      torso_joint2:
+        address:
+          id: 2
+          can_send_id: 0x02
+          can_recv_id: 0x12
+        limits:
+          max_step_delta: 0.005
+      torso_joint3:
+        address:
+          id: 3
+          can_send_id: 0x03
+          can_recv_id: 0x13
+        limits:
+          max_step_delta: 0.005
+      torso_joint4:
+        address:
+          id: 4
+          can_send_id: 0x04
+          can_recv_id: 0x14
+        limits:
+          max_step_delta: 0.005
+  chassis:
+    bus: chassis_can
+    profile: steer
+    joints:
+      steer_motor_joint1:
+        address:
+          id: 1
+          can_send_id: 0x01
+          can_recv_id: 0x11
+        limits:
+          max_step_delta: 0.012
+      steer_motor_joint2:
+        address:
+          id: 2
+          can_send_id: 0x02
+          can_recv_id: 0x12
+        limits:
+          max_step_delta: 0.012
+      steer_motor_joint3:
+        address:
+          id: 3
+          can_send_id: 0x03
+          can_recv_id: 0x13
+        limits:
+          max_step_delta: 0.012
+      wheel_motor_joint1:
+        profile: drive
+        address:
+          id: 4
+          can_send_id: 0x04
+          can_recv_id: 0x14
+        limits:
+          max_velocity: 30.0
+          max_step_delta: 0.1
+      wheel_motor_joint2:
+        profile: drive
+        address:
+          id: 5
+          can_send_id: 0x05
+          can_recv_id: 0x15
+        limits:
+          max_velocity: 30.0
+          max_step_delta: 0.1
+      wheel_motor_joint3:
+        profile: drive
+        address:
+          id: 6
+          can_send_id: 0x06
+          can_recv_id: 0x16
+        limits:
+          max_velocity: 30.0
+          max_step_delta: 0.1

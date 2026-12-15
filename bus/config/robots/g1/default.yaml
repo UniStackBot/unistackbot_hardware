@@ -1,14 +1,203 @@
-schema: unistackbot.hardware/1
+# 示例端口、协议、地址及调度仅在 backend:=real 生效，接线前须按设备核对。
+# limits 对所有后端生效，未覆盖的限位来自 URDF。
+schema: unistackbot.hardware/2
 
-# bus 和 robot_system 仅在 backend:=real 生效。
-# 端口为示例，部署时请按现场接线修改或通过 overlay 覆盖。
-bus:
-  type: udp
-  endpoint: 127.0.0.1:39001:39002
+buses:
+  legs_can:
+    backend: canfd
+    endpoint: can0
+    rate_hz: 500
+    scheduling:
+      thread_priority: 90
+      cpu_affinity: 2
+  upper_can:
+    backend: canfd
+    endpoint: can1
+    rate_hz: 500
+    scheduling:
+      thread_priority: 90
+      cpu_affinity: 3
 
-robot_system:
-  export_bus_state: false
-  disabled_hold_policy: hold_position
+device_profiles:
+  leg:
+    protocol: dm4340
+    statemachine: dm4340
+    ratio: 1.0
+    disabled_policy: hold_position
+  waist:
+    protocol: dm4340
+    statemachine: dm4340
+    ratio: 1.0
+    disabled_policy: hold_position
+  arm:
+    protocol: dm4310
+    statemachine: dm4310
+    ratio: 1.0
+    disabled_policy: hold_position
 
-# 所有后端均生效。只填写相对 URDF 收紧或补充的关节，留空沿用 URDF 限位。
-limits: {}
+parts:
+  left_leg:
+    bus: legs_can
+    profile: leg
+    joints:
+      left_hip_pitch_joint:
+        address:
+          id: 1
+          can_send_id: 0x01
+          can_recv_id: 0x21
+      left_hip_roll_joint:
+        address:
+          id: 2
+          can_send_id: 0x02
+          can_recv_id: 0x22
+      left_hip_yaw_joint:
+        address:
+          id: 3
+          can_send_id: 0x03
+          can_recv_id: 0x23
+      left_knee_joint:
+        address:
+          id: 4
+          can_send_id: 0x04
+          can_recv_id: 0x24
+      left_ankle_pitch_joint:
+        address:
+          id: 5
+          can_send_id: 0x05
+          can_recv_id: 0x25
+      left_ankle_roll_joint:
+        address:
+          id: 6
+          can_send_id: 0x06
+          can_recv_id: 0x26
+  right_leg:
+    bus: legs_can
+    profile: leg
+    joints:
+      right_hip_pitch_joint:
+        address:
+          id: 7
+          can_send_id: 0x07
+          can_recv_id: 0x27
+      right_hip_roll_joint:
+        address:
+          id: 8
+          can_send_id: 0x08
+          can_recv_id: 0x28
+      right_hip_yaw_joint:
+        address:
+          id: 9
+          can_send_id: 0x09
+          can_recv_id: 0x29
+      right_knee_joint:
+        address:
+          id: 10
+          can_send_id: 0x0A
+          can_recv_id: 0x2A
+      right_ankle_pitch_joint:
+        address:
+          id: 11
+          can_send_id: 0x0B
+          can_recv_id: 0x2B
+      right_ankle_roll_joint:
+        address:
+          id: 12
+          can_send_id: 0x0C
+          can_recv_id: 0x2C
+  waist:
+    bus: upper_can
+    profile: waist
+    joints:
+      waist_yaw_joint:
+        address:
+          id: 1
+          can_send_id: 0x01
+          can_recv_id: 0x21
+      waist_roll_joint:
+        address:
+          id: 2
+          can_send_id: 0x02
+          can_recv_id: 0x22
+      waist_pitch_joint:
+        address:
+          id: 3
+          can_send_id: 0x03
+          can_recv_id: 0x23
+  left_arm:
+    bus: upper_can
+    profile: arm
+    joints:
+      left_shoulder_pitch_joint:
+        address:
+          id: 4
+          can_send_id: 0x04
+          can_recv_id: 0x24
+      left_shoulder_roll_joint:
+        address:
+          id: 5
+          can_send_id: 0x05
+          can_recv_id: 0x25
+      left_shoulder_yaw_joint:
+        address:
+          id: 6
+          can_send_id: 0x06
+          can_recv_id: 0x26
+      left_elbow_joint:
+        address:
+          id: 7
+          can_send_id: 0x07
+          can_recv_id: 0x27
+      left_wrist_roll_joint:
+        address:
+          id: 8
+          can_send_id: 0x08
+          can_recv_id: 0x28
+      left_wrist_pitch_joint:
+        address:
+          id: 9
+          can_send_id: 0x09
+          can_recv_id: 0x29
+      left_wrist_yaw_joint:
+        address:
+          id: 10
+          can_send_id: 0x0A
+          can_recv_id: 0x2A
+  right_arm:
+    bus: upper_can
+    profile: arm
+    joints:
+      right_shoulder_pitch_joint:
+        address:
+          id: 11
+          can_send_id: 0x0B
+          can_recv_id: 0x2B
+      right_shoulder_roll_joint:
+        address:
+          id: 12
+          can_send_id: 0x0C
+          can_recv_id: 0x2C
+      right_shoulder_yaw_joint:
+        address:
+          id: 13
+          can_send_id: 0x0D
+          can_recv_id: 0x2D
+      right_elbow_joint:
+        address:
+          id: 14
+          can_send_id: 0x0E
+          can_recv_id: 0x2E
+      right_wrist_roll_joint:
+        address:
+          id: 15
+          can_send_id: 0x0F
+          can_recv_id: 0x2F
+      right_wrist_pitch_joint:
+        address:
+          id: 16
+          can_send_id: 0x10
+          can_recv_id: 0x30
+      right_wrist_yaw_joint:
+        address:
+          id: 17
+          can_send_id: 0x11
+          can_recv_id: 0x31

@@ -10,6 +10,7 @@ cd "$build"
 flags=(-std=c++17 -O2 -Wall -Wextra -Wpedantic -pthread
        -I"$prefix/include" -I"$common/include"
        -I"$root/protocol/test/oracle_startouch" -I"$root/protocol/test/oracle_unitree_demo")
+if [[ " ${CXXFLAGS:-} " == *" -Werror "* ]]; then flags+=(-Werror); fi
 libs=(-L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -lunistackbot_serial -lunistackbot_udp_board
       -lunistackbot_bus -lunistackbot_statemachine -lunistackbot_protocol -lyaml-cpp)
 g++ "${flags[@]}" -c "$root"/protocol/test/oracle*/*.cpp
@@ -18,5 +19,9 @@ for src in "$root"/{protocol,statemachine,bus,serial_master}/test/test_*.cpp \
   name=$(basename "$src" .cpp)
   echo "== $name =="
   g++ "${flags[@]}" "$src" ./*.o "${libs[@]}" -o "$name"
-  "./$name"
+  if [[ $name == test_hardware_config ]]; then
+    "./$name" "$prefix/share/unistackbot_bus/config/robots"
+  else
+    "./$name"
+  fi
 done
