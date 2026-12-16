@@ -3,7 +3,7 @@
 > 配套:`docs/architecture/reference/hardware_framework_design.md`(形态 B / master.hpp 五要素 / v3 语义 / 协议层)、`docs/guides/linux_rt_guide.md`(§2.1 线程模板、§2.5 SpLatest)、`docs/bus/ethercat_master_design.md`(EC 分支,结构平行)。
 > 纯 C++17 + POSIX + SocketCAN;目标平台 NVIDIA Orin + RK3576 双平台,用户态代码同源,平台差异收进配置与自检。
 > 定位:master.hpp 接口的第二个真实后端(fake 为第一个)。
-> **双模裁决(2026-10-21 用户拍板):主站完整支持经典 CAN 与 CAN FD 两种模式**——同一实现,`fd` 配置开关切换;首消费者达妙(stationlite)走经典模式(fd=false),Piper 等 CAN FD 从站走 fd=true。BRS/dbitrate/TDC 各节为 FD 模式专属,经典模式跳过。
+> **双模裁决(2026-10-21 用户拍板):主站完整支持经典 CAN 与 CAN FD 两种模式**——同一实现,`fd` 配置开关切换;首消费者达妙走经典模式(fd=false),Piper 等 CAN FD 从站走 fd=true。BRS/dbitrate/TDC 各节为 FD 模式专属,经典模式跳过。
 
 ## 0. 总览
 
@@ -196,9 +196,9 @@ bind(s, &addr, ...);  // if_nametoindex(cfg.interface)
 | state_ex 年龄 | ≤1 拍;反馈分频轴按策略标注 |
 | bus-off 恢复 | 全链路(急停→恢复→重锚定→放行)注入测试通过 |
 
-## 8. 达妙接入修订(2026-10-21,stationlite A3 前设计分析)
+## 8. 达妙接入修订(2026-10-21,A3 前设计分析)
 
-首消费者 = stationlite 达妙臂,实测事实对本设计的六处修订 + 带宽硬账 + 两待拍板项:
+首消费者 = 达妙臂,实测事实对本设计的六处修订 + 带宽硬账 + 两待拍板项:
 
 **六修订**:
 1. 首跑经典模式(fd=false,1Mbps)——双模开关的第一个实例;

@@ -30,6 +30,7 @@ device_profiles:
     ratio: 1.0
     disabled_policy: hold_position
 
+# DM profiles illustrate wiring only. Not the factory xArm protocol.
 parts:
   left_arm:
     bus: left_can
@@ -40,46 +41,40 @@ parts:
           id: 1
           can_send_id: 0x01
           can_recv_id: 0x11
-        limits:
-          max_velocity: 3.0
       left_joint2:
         address:
           id: 2
           can_send_id: 0x02
           can_recv_id: 0x12
-        limits:
-          max_velocity: 3.0
       left_joint3:
         address:
           id: 3
           can_send_id: 0x03
           can_recv_id: 0x13
-        limits:
-          max_velocity: 3.0
       left_joint4:
         profile: dm4310_arm
         address:
           id: 4
           can_send_id: 0x04
           can_recv_id: 0x14
-        limits:
-          max_velocity: 3.0
       left_joint5:
         profile: dm4310_arm
         address:
           id: 5
           can_send_id: 0x05
           can_recv_id: 0x15
-        limits:
-          max_velocity: 3.0
       left_joint6:
         profile: dm4310_arm
         address:
           id: 6
           can_send_id: 0x06
           can_recv_id: 0x16
-        limits:
-          max_velocity: 3.0
+      left_joint7:
+        profile: dm4310_arm
+        address:
+          id: 7
+          can_send_id: 0x07
+          can_recv_id: 0x17
   right_arm:
     bus: right_can
     profile: dm4340_arm
@@ -89,43 +84,37 @@ parts:
           id: 1
           can_send_id: 0x01
           can_recv_id: 0x11
-        limits:
-          max_velocity: 3.0
       right_joint2:
         address:
           id: 2
           can_send_id: 0x02
           can_recv_id: 0x12
-        limits:
-          max_velocity: 3.0
       right_joint3:
         address:
           id: 3
           can_send_id: 0x03
           can_recv_id: 0x13
-        limits:
-          max_velocity: 3.0
       right_joint4:
         profile: dm4310_arm
         address:
           id: 4
           can_send_id: 0x04
           can_recv_id: 0x14
-        limits:
-          max_velocity: 3.0
       right_joint5:
         profile: dm4310_arm
         address:
           id: 5
           can_send_id: 0x05
           can_recv_id: 0x15
-        limits:
-          max_velocity: 3.0
       right_joint6:
         profile: dm4310_arm
         address:
           id: 6
           can_send_id: 0x06
           can_recv_id: 0x16
-        limits:
-          max_velocity: 3.0
+      right_joint7:
+        profile: dm4310_arm
+        address:
+          id: 7
+          can_send_id: 0x07
+          can_recv_id: 0x17

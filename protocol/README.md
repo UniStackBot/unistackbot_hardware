@@ -69,12 +69,11 @@ g++ -std=c++17 -O2 -Wall -Wextra -Wpedantic test_unitree_im.cpp \
 
 注： 厂商甲骨文头须最先 include（其自带 constexpr M_PI 与 glibc 宏冲突，顺序敏感）。
 
-## dm_motor 内芯（2026-10-21，stationlite 真机接入 A1）
+## dm_motor 内芯（2026-10-21，真机接入 A1）
 
 达妙 DM 系（第二个协议内芯）：MIT 帧 + 反馈帧 + 使能/失能/清故障特殊帧，
 **一个子类覆盖全型号**（DmMotorType=限值档位，工厂 dm4310/dm4340 两 key 同类）。
-范围纪律=只实现用得到+已验证（POS_VEL/参数帧/存储帧暂缓，分档见
-arms/stationlite/damiao_protocol.md §11）。域约定：帧=电机域，motor_signs 归上层。
+范围纪律=只实现用得到+已验证（POS_VEL/参数帧/存储帧暂缓）。域约定：帧=电机域，motor_signs 归上层。
 NodeMode 加性词汇 `kEnable`（达妙独立使能帧；unitree 视同 kRun 别名）。
 
 **175 cases 全绿**（g++ 直编零 ROS）——startouchlib codec 作甲骨文

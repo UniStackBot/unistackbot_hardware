@@ -18,7 +18,7 @@ int main(int argc, char ** argv) {
         assert(error.empty());
     };
     for (const auto & [name, counts] : std::vector<std::pair<std::string, std::vector<size_t>>>{
-            {"stationlite",{6,6}}, {"piper",{7}}, {"g1",{12,17}}, {"r1_pro",{7,7,4,6}}}) {
+            {"xarm7",{7}}, {"xarm7_dual",{7,7}}, {"piper",{7}}, {"g1",{12,17}}, {"r1_pro",{7,7,4,6}}}) {
         load(std::string(argv[1]) + "/" + name + "/default.yaml");
         assert(doc.buses.size() == counts.size());
         for (size_t i = 0; i < counts.size(); ++i) {
@@ -31,11 +31,11 @@ int main(int argc, char ** argv) {
             for (size_t j = 0; j < counts[i]; ++j) {
                 const auto & node = out.config.nodes[j];
                 assert(node.id == j+1 && node.can_send_id == j+1 && node.can_recv_id == j+1+(name=="g1"?32:16));
-                const bool large = (name == "stationlite" && j < 3) || (name == "r1_pro" && i == 2)
+                const bool large = ((name == "xarm7" || name == "xarm7_dual") && j < 3) || (name == "r1_pro" && i == 2)
                     || (name == "g1" && (i == 0 || j < 3));
                 assert(node.protocol == (large ? "dm4340" : "dm4310") && node.statemachine == node.protocol);
                 assert(node.ratio == 1 && node.params.at("motion") == "true");
-                if (name == "stationlite") assert(node.params.at("max_velocity") == "3");
+                if (name == "xarm7" || name == "xarm7_dual") assert(!node.params.count("max_velocity"));
             }
         }
         std::cout << name << " OK\n";

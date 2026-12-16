@@ -1,0 +1,69 @@
+# 示例端口、协议、地址及调度仅在 backend:=real 生效，接线前须按设备核对。
+# limits 对所有后端生效，未覆盖的限位来自 URDF。
+schema: unistackbot.hardware/2
+
+buses:
+  arm_can:
+    backend: canfd
+    endpoint: can0
+    rate_hz: 500
+    scheduling:
+      thread_priority: 90
+      cpu_affinity: 2
+device_profiles:
+  dm4340_arm:
+    protocol: dm4340
+    statemachine: dm4340
+    ratio: 1.0
+    disabled_policy: hold_position
+  dm4310_arm:
+    protocol: dm4310
+    statemachine: dm4310
+    ratio: 1.0
+    disabled_policy: hold_position
+
+# DM profiles illustrate wiring only. Not the factory xArm protocol.
+parts:
+  arm:
+    bus: arm_can
+    profile: dm4340_arm
+    joints:
+      joint1:
+        address:
+          id: 1
+          can_send_id: 0x01
+          can_recv_id: 0x11
+      joint2:
+        address:
+          id: 2
+          can_send_id: 0x02
+          can_recv_id: 0x12
+      joint3:
+        address:
+          id: 3
+          can_send_id: 0x03
+          can_recv_id: 0x13
+      joint4:
+        profile: dm4310_arm
+        address:
+          id: 4
+          can_send_id: 0x04
+          can_recv_id: 0x14
+      joint5:
+        profile: dm4310_arm
+        address:
+          id: 5
+          can_send_id: 0x05
+          can_recv_id: 0x15
+      joint6:
+        profile: dm4310_arm
+        address:
+          id: 6
+          can_send_id: 0x06
+          can_recv_id: 0x16
+      joint7:
+        profile: dm4310_arm
+        address:
+          id: 7
+          can_send_id: 0x07
+          can_recv_id: 0x17

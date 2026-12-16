@@ -39,7 +39,7 @@ unistackbot_protocol ← unistackbot_statemachine (本包) ← unistackbot_bus �
 error 未清时 confirm 无效）/ 使能守卫与锚定（防跳变：用最新实测位 + 先验增益）/
 断使能命令 / 意图请求守卫（OFFLINE/FAULT 拒绝、故障自动清使能请求）。
 
-**dm_safety**（2026-10-21 第三个安全机, stationlite A2）：全码表 0/1/3-5/8-E（+
+**dm_safety**（2026-10-21 第三个安全机, A2）：全码表 0/1/3-5/8-E（+
 未定义 2/6/7 保守按故障）/ FAULT 粘性 / 清故障握手 / enable=独立特殊帧（kEnable，
 无参数——锚定归主站控制流）/ disable=失能帧（警示：失能无保持力仅紧急停用）/**safety_stop/idle 覆写**=锚定实测位+kPriorKp/kPriorKd(45/2) 阻尼 MIT 保持力（2026-10-21 审查 P0：泵硬编码 kStop 曾对达妙落为失能帧——e-stop/idle 双路径形态归状态机；宇树默认=disable 同帧零变化）/
 请求生命周期自持（err 即确认信号）/ 经 DmMotorCore 端到端字节验证。工厂注册

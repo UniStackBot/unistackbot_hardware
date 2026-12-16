@@ -141,9 +141,9 @@ unistackbot_hardware/
 
 ## 按机型选择硬件预设
 
-`bus/config/robots/<robot>/<profile>.yaml` 将总线、RobotSystem 参数与软限位放在同一文件里，安装到 `share/unistackbot_bus/config/robots/`。默认配置见 [Piper](bus/config/robots/piper/default.yaml)、[StationLite](bus/config/robots/stationlite/default.yaml)、[R1 Pro](bus/config/robots/r1_pro/default.yaml) 和 [G1](bus/config/robots/g1/default.yaml)。
+`bus/config/robots/<robot>/<profile>.yaml` 将总线、RobotSystem 参数与软限位放在同一文件里，安装到 `share/unistackbot_bus/config/robots/`。默认配置见 [Piper](bus/config/robots/piper/default.yaml)、[xarm7](bus/config/robots/xarm7/default.yaml)、[xarm7_dual](bus/config/robots/xarm7_dual/default.yaml)、[R1 Pro](bus/config/robots/r1_pro/default.yaml) 和 [G1](bus/config/robots/g1/default.yaml)。
 
-四份 `unistackbot.hardware/2` 配置是接线示例。Piper 使用一条 CAN，StationLite 两条，R1 Pro 四条，G1 按腿部与上身分两条。端口、协议、物理地址、增益和调度必须在接入现场前复核。`limits` 对所有后端生效，真实总线装配只用于 real 或独立硬件程序。
+五份 `unistackbot.hardware/2` 配置是接线示例。Piper 和 xarm7 各使用一条 CAN，xarm7_dual 两条，R1 Pro 四条，G1 按腿部与上身分两条。xArm 的达妙混型配置仅演示映射，不能直接用于原厂设备。端口、协议、物理地址、增益和调度必须在接入现场前复核。`limits` 对所有后端生效，真实总线装配只用于 real 或独立硬件程序。
 
 ### 无 ROS 加载
 
