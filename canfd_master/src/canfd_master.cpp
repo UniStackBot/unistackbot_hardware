@@ -20,7 +20,6 @@
 #include <vector>
 
 #include "rt_tune/rt_tune.hpp"
-#include "sp_latest/dynamic_sp_latest.hpp"
 #include "sp_latest/spsc_exchange_buffer.hpp"
 #include "unistackbot_bus/master_factory.hpp"
 #include "unistackbot_protocol/protocol_factory.hpp"

@@ -13,7 +13,7 @@
 | Control | 主机→板 | **278B** | ts(1)+id(1,0x02)+bus[3]×65(臂/头)+bus_chassis(81) |
 | Response | 板→主机 | **474B** | ts(1)+id(1,**运行回包=0x02**, capture 实录)+bus[3]×96(臂/头)+bus_chassis(184) |
 
-- **golden = `debug/example_run_frames.md` 字节实录**（mos_hal2.0 @ `origin/feature/single-motor-control`），protocol.h 有漂移在案（ODE 警告），冲突以实录为准；其底盘解码表与同提交源码冲突——**不能直接作公式真值, 成因未确定**（V2 换算以源码 67a0a0c 为准并经独立对拍）；
+- V1 帧布局与 V2 逐槽换算分别由 `test_board_protocol` 和 `test_board_protocol_v2` 回归验证。
 - `_MotorCmd` 8B 小端位域：enable(1)+kd_ki(10)+kp(11)+tar_tor(12)+tar_vel(15)+tar_pos(15)；
 - 位域布局前提：小端 + gcc 位域分配（与板固件/原 HAL 同编译器族），`static_assert` 锁全族尺寸 + 黄金测试双重保险（含 fake_motor.py 的 python 位解释交叉视角对拍）；
 - **raw 计数不定标**：tar_vel raw ≈ rad/s×1000（实录），逐关节 direction/增益住 HAL 标定 yaml → 装配层。
@@ -25,7 +25,7 @@
 ## 测试（g++ 直编，零 ROS）
 
 ```bash
-bash test/run_udp_board_test.sh
+bash test/run_test_udp_v2.sh
 # board_protocol: 28 pass, 0 fail   (尺寸族/位域往返/实录锚 540·1122/python 交叉视角/假数据/门禁)
 # udp_board RTT: 2000/2000 frames ok, p50=110us p99=126us max=406us  (本机回环; 对照总线 200Hz=5ms 周期)
 ```

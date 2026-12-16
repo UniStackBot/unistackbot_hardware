@@ -1,5 +1,7 @@
 # unistackbot_hardware
 
+[UniStackBot](https://github.com/UniStackBot/UniStackBot) 以机器人模型和统一控制契约为基础，以纯 C++ 实时控制为核心。本仓负责独立硬件总线与设备协议。详见 [v0.0.1 变更记录](CHANGELOG.md)。
+
 **UniStackBot 生态的零 ROS 通用硬件驱动与总线主站仓库**：采用“**协议核心（Protocol） × 安全状态机（StateMachine） × 总线主站（Bus Master）**”三轴正交解耦设计，覆盖电机报文编解码、设备安全状态迁移与实时通信循环。
 
 [纯 CMake 独立构建](scripts/build_standalone.sh) 和 [安装后离线验证](scripts/test_offline.sh) 的命令见下方构建与验证章节。
@@ -60,6 +62,8 @@ scripts/build_standalone.sh --common-prefix "$prefix" --prefix "$prefix"
 scripts/test_offline.sh "$prefix"
 ```
 
+串口测试在 250 Hz 双节点配置下每个时隙为 2 ms。共享核过载可能导致累计跳槽超出测试上限。验收前用 `cat /sys/devices/system/cpu/isolated` 核对隔离核；如 CPU 1 已隔离且空闲，可运行 `taskset -c 1 scripts/test_offline.sh "$prefix"`。保持调度策略和跳槽阈值不变，记录后台负载、绑核和测试结果。运行期诊断与测试输出一同记录，编译器诊断使用标准错误流。
+
 已有 common 安装时，可直接调用 [build_standalone.sh](scripts/build_standalone.sh)。两个前缀可以不同，此时 [test_offline.sh](scripts/test_offline.sh) 的两个参数依次为硬件和 common 安装目录。消费方将两者加入 CMAKE_PREFIX_PATH，使用 `find_package(unistackbot_serial CONFIG REQUIRED)` 和 `target_link_libraries(app PRIVATE unistackbot_serial::unistackbot_serial)`。其他包沿用相同命名规则。硬件包通过 CMake 查找，默认不会出现在 `ros2 pkg prefix` 中。请从安装前缀直接启动虚拟板程序，路径为 `lib/unistackbot_udp_board/fake_board_daemon`。
 
 ### 2. 并入 ROS 2 Humble 工作区构建（全 6 包零告警）
@@ -83,7 +87,7 @@ g++ -std=c++17 -O2 -Iprotocol/include \
   protocol/test/test_board_protocol_v2.cpp protocol/src/board_protocol.cpp \
   -o /tmp/usb_protocol_v2 && /tmp/usb_protocol_v2
 
-# UDP 主站 V1/V2 回环、HAL 对拍、BoardSafety 与 TSan 并发测试
+# UDP 主站 V1/V2 回环、BoardSafety 与 TSan 并发测试
 bash udp_board_master/test/run_test_udp_v2.sh
 
 # SocketCAN / CAN-FD 测试（仅在已创建隔离 vcan0 的环境内运行）
@@ -129,7 +133,7 @@ unistackbot_hardware/
 | 仓库 | 定位 |
 |---|---|
 | [unistackbot_common](https://github.com/UniStackBot/unistackbot_common) | 零 ROS 实时基础组件与 ABI v5 控制算法契约 |
-| [unistackbot_interfaces](https://github.com/UniStackBot/unistackbot_interfaces) | ROS 2 消息、服务与动作定义 |
+| [unistackbot_interfaces](https://github.com/UniStackBot/unistackbot_interfaces) | ROS 2 消息与服务定义 |
 | [unistackbot_hardware](https://github.com/UniStackBot/unistackbot_hardware)（本仓） | 零 ROS 硬件总线、电机协议与安全状态机 |
 | [unistackbot_robots](https://github.com/UniStackBot/unistackbot_robots) | 开源多形态机器人 URDF / MuJoCo 模型资产 |
 | [UniStackBot](https://github.com/UniStackBot/UniStackBot) | 控制框架主仓（UnifiedController、仿真、统一启动与全栈验收） |

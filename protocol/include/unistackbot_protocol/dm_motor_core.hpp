@@ -6,11 +6,11 @@
 
 #include "unistackbot_protocol/protocol_core.hpp"
 
-// dm_motor —— 达妙 DM 系关节电机协议内芯 (第二个实现, stationlite 真机接入 A1)。
+// dm_motor —— 达妙 DM 系关节电机协议内芯 (第二个实现, 真机接入 A1)。
 //
 // 依据: DM-J4310-2EC V1.2 说明书 V1.4 + DM-J4340-2EC V1.1 说明书 V1.3 (官方仓
 // gitee.com/kit-miao/damiao) + startouchlib 源码逐行核实 + can0 回环 mcap 实测,
-// 三方闭环。规格全档见 arms/stationlite/damiao_protocol.md。
+// 三方闭环。
 //
 // 帧格式 (经典 CAN 1Mbps, 8B 数据段; **CAN ID 住帧头由主站路由, 数据段不含 ID**):
 //   MIT 控制 8B (CAN ID=send): p[16] v[12] kp[12] kd[12] tau[12] 位拼接
@@ -48,8 +48,8 @@ constexpr std::size_t kFrameLen = 8;   // 命令/反馈/特殊帧通用长度
 // tMax 是协议映射上界, 物理峰值与整机安全档另见手册/URDF effort)
 enum class DmMotorType : std::uint8_t
 {
-	kDm4310 = 0,   // stationlite j4-j6 + 夹爪; pMax 12.5, vMax 30, tMax 10
-	kDm4340 = 1,   // stationlite j1-j3;      pMax 12.5, vMax 8,  tMax 28
+	kDm4310 = 0,   // j4-j6 + 夹爪; pMax 12.5, vMax 30, tMax 10
+	kDm4340 = 1,   // j1-j3;      pMax 12.5, vMax 8,  tMax 28
 };
 
 struct LimitParam

@@ -54,7 +54,7 @@ struct NodeSpec
 	/*
 	 * CAN 帧头路由 (2026-10-27, CAN 主站必填/其他总线忽略; CAN ID 住帧头,
 	 * 数据段不含 ID——dm_motor_core 域约定)。recv_id 是 rx 分发键: 全段唯一 (装配校验)。
-	 * 部署值先例: stationlite j1-j6 send=0x01-0x06 / recv=0x11-0x16, 夹爪 0x07/0x17。
+	 * 部署值先例: j1-j6 send=0x01-0x06 / recv=0x11-0x16, 夹爪 0x07/0x17。
 	 */
 	std::uint32_t can_send_id = 0;   // 命令帧 CAN ID (MIT/特殊帧同宿; POS_VEL=+0x100 等模式偏移为协议知识暂文档化)
 	std::uint32_t can_recv_id = 0;   // 反馈帧 CAN ID (电机侧配置的 master_id, 部署事实)
@@ -76,7 +76,7 @@ struct SensorSnapshot
 	std::uint64_t stamp_ns = 0;
 };
 
-// 总线段装配配置 (组合根从机器配置读入; 机型形态见 stationlite_buses.yaml 先例)
+// 总线段装配配置 (组合根从机器配置读入; 按总线分段)
 // 名字解析四规则 (fail-fast): 节点级非空→覆写 / 空→回退段级 / 两者皆空→start 拒 /
 // 工厂未知名→拒并列可用名。kind 交叉校验: 执行器协议节点 statemachine 必填,
 // 传感器协议节点必空。拒绝诊断必须带节点索引与总线 ID。装配实现住各主站 start

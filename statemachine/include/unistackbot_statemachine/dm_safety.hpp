@@ -3,7 +3,7 @@
 
 #include "unistackbot_statemachine/node_safety.hpp"
 
-// DmSafety —— 达妙 DM 系电机安全状态机 (第三个子类, 2026-10-21 stationlite A2)。
+// DmSafety —— 达妙 DM 系电机安全状态机 (第三个子类, 2026-10-21 A2)。
 //
 // 状态词汇翻译 (手册 V1.3/V1.4 全码表, error_raw=反馈 D0 高 4 位):
 //   0 失能 → kReady        1 使能 → kEnabled

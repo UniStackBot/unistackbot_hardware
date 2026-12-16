@@ -1,5 +1,5 @@
 /*
- * test_dm_motor —— dm_motor 内芯测试 (2026-10-21, stationlite 真机接入 A1)。
+ * test_dm_motor —— dm_motor 内芯测试 (2026-10-21, 真机接入 A1)。
  *
  * 黄金标准 = startouchlib codec 甲骨文 (test/oracle_startouch/, test-only):
  *   ①encode 方向: 我的 encodeFrame(MIT) vs 厂商 pack_mit 逐字节比对

@@ -373,7 +373,7 @@ int main()
 				return mot2->respond(in, n, out);
 			}));
 		MasterConfig dm = makeCfg();
-		dm.protocol = "dm4340";          // 段级缺省 (stationlite j1-3 形态)
+		dm.protocol = "dm4340";          // 段级缺省 (j1-3 形态)
 		dm.statemachine = "dm4340";
 		dm.nodes[1].protocol = "dm4310";   // 节点 1 覆写 (混型!)
 		dm.nodes[1].statemachine = "dm4310";

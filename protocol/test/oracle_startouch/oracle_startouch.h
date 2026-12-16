@@ -1,5 +1,5 @@
 // oracle_startouch —— startouchlib 达妙 codec 甲骨文 (test-only)。
-// 来源: /home/work/project/startouchlib (Apache-2.0) src/startouch/damiao_motor/
+// 来源: startouchlib (Apache-2.0) src/startouch/damiao_motor/
 // dm_motor_control.cpp 的 pack_mit_control_data / parse_motor_state_data /
 // double_to_uint / uint_to_double 与 dm_motor_constants.hpp 的 MOTOR_LIMIT_PARAMS,
 // 2026-10-21 提取, 仅改: 去 ROS/类依赖改为自由函数 + 命名去 namespace。

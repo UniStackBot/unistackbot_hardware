@@ -1,5 +1,5 @@
 /*
- * test_dm_safety —— DmSafety 安全状态机测试 (2026-10-21, stationlite 真机接入 A2)。
+ * test_dm_safety —— DmSafety 安全状态机测试 (2026-10-21, 真机接入 A2)。
  *
  * 覆盖: 工厂 (dm4310/dm4340 两 key 同类, 未知名拒, 清单) / 四态推进
  * (Unknown→Ready|Enabled|Fault, Ready↔Enabled) / 全故障码表 (3/4/5/8/9/A/B/C/D/E

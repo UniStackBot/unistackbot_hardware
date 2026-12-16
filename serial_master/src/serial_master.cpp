@@ -12,7 +12,6 @@
 #include "unistackbot_serial/termios_transport.hpp"
 
 #include "rt_tune/rt_tune.hpp"
-#include "sp_latest/dynamic_sp_latest.hpp"
 #include "sp_latest/spsc_exchange_buffer.hpp"
 
 namespace unistackbot_serial

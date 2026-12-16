@@ -19,9 +19,10 @@ for src in "$root"/{protocol,statemachine,bus,serial_master}/test/test_*.cpp \
   name=$(basename "$src" .cpp)
   echo "== $name =="
   g++ "${flags[@]}" "$src" ./*.o "${libs[@]}" -o "$name"
+  # Keep runtime diagnostics with the test output, separate from compiler stderr.
   if [[ $name == test_hardware_config ]]; then
-    "./$name" "$prefix/share/unistackbot_bus/config/robots"
+    "./$name" "$prefix/share/unistackbot_bus/config/robots" 2>&1
   else
-    "./$name"
+    "./$name" 2>&1
   fi
 done
