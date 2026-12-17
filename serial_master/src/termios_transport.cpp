@@ -21,7 +21,7 @@ namespace
 
 // ── kernel ABI 手工复刻 (值来源 asm-generic/termbits.h, 布局稳定) ──
 constexpr unsigned int kIoctlTCGETS2 = 0x802C542Au;   // _IOR('T', 0x2A, struct termios2)
-constexpr unsigned int kIoctlTCSETS2 = 0x402C542Au;   // _IOW('T', 0x2B, struct termios2)
+constexpr unsigned int kIoctlTCSETS2 = 0x402C542Bu;   // _IOW('T', 0x2B, struct termios2)
 constexpr unsigned int kCbaudMask = 0x100F;           // CBAUD(0x100F incl BOTHER 位)
 constexpr unsigned int kBother = 0x1000;              // BOTHER
 

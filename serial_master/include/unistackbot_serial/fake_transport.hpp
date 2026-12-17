@@ -1,6 +1,9 @@
 #ifndef UNISTACKBOT_SERIAL__FAKE_TRANSPORT_HPP_
 #define UNISTACKBOT_SERIAL__FAKE_TRANSPORT_HPP_
 
+#include <atomic>
+#include <memory>
+#include <vector>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -53,14 +56,12 @@ public:
 		bytes_written_ += n;
 		std::uint8_t resp[512];
 		const std::size_t r = responder_(buf, n, resp);
-		if (r == 0 || drop_remaining_ > 0)
-		{
-			if (drop_remaining_ > 0)
-			{
-				--drop_remaining_;
-			}
-			return static_cast<ssize_t>(n);
+		auto remaining = drop_remaining_.load();
+		while (remaining) {
+			if (drop_remaining_.compare_exchange_weak(remaining, remaining - 1))
+				return static_cast<ssize_t>(n);
 		}
+		if (!r) return static_cast<ssize_t>(n);
 		append_response(resp, r);
 		return static_cast<ssize_t>(n);
 	}
@@ -70,28 +71,25 @@ public:
 	void close() override
 	{
 		rx_.clear();
-		closed_ = true;
+		closed_->store(true);
 	}
 
-	[[nodiscard]] bool closed() const { return closed_; }
+	[[nodiscard]] bool closed() const { return closed_->load(); }
+	// Keep the close observation alive after SerialMaster destroys its transport.
+	[[nodiscard]] std::shared_ptr<const std::atomic<bool>> closeSignal() const { return closed_; }
 
 private:
 	void append_response(const std::uint8_t *data, std::size_t n)
 	{
 		std::size_t emit = n;
-		if (fragment_at_ > 0 && fragment_at_ < n)
+		const auto fragment = fragment_at_.exchange(0);
+		if (fragment > 0 && fragment < n)
 		{
-			emit = fragment_at_;
-			fragment_at_ = 0;
+			emit = fragment;
 			pending_.assign(data + emit, data + n);
 		}
-		else if (fragment_at_ > 0)
+		if (emit > 3 && corrupt_next_.exchange(false))
 		{
-			fragment_at_ = 0;
-		}
-		if (corrupt_next_ && emit > 3)
-		{
-			corrupt_next_ = false;
 			rx_.push_back(data[0]);
 			rx_.push_back(data[1]);
 			rx_.push_back(static_cast<std::uint8_t>(data[2] ^ 0x5Au));   // 破坏载荷首字节
@@ -118,12 +116,12 @@ private:
 	Responder responder_;
 	std::deque<std::uint8_t> rx_;
 	std::vector<std::uint8_t> pending_;
-	std::size_t drop_remaining_ = 0;
-	bool corrupt_next_ = false;
-	std::size_t fragment_at_ = 0;
-	bool closed_ = false;
-	std::uint64_t write_calls_ = 0;
-	std::uint64_t bytes_written_ = 0;
+	std::atomic<std::size_t> drop_remaining_{0};
+	std::atomic<bool> corrupt_next_{false};
+	std::atomic<std::size_t> fragment_at_{0};
+	std::shared_ptr<std::atomic<bool>> closed_ = std::make_shared<std::atomic<bool>>(false);
+	std::atomic<std::uint64_t> write_calls_{0};
+	std::atomic<std::uint64_t> bytes_written_{0};
 };
 
 }  // namespace unistackbot_serial

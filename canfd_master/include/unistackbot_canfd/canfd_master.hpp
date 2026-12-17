@@ -88,7 +88,21 @@ public:
 	// 单节点安全状态机只读访问 (测试消费; 使能/断使能/清故障经意图接口)
 	[[nodiscard]] const unistackbot_statemachine::NodeSafety &node_safety(std::size_t index) const;
 
-	[[nodiscard]] Telemetry telemetry() const { return telemetry_; }
+	[[nodiscard]] Telemetry telemetry() const
+	{
+		Telemetry result;
+		result.tx_frames = telemetry_.tx_frames.load(std::memory_order_relaxed);
+		result.tx_failed = telemetry_.tx_failed.load(std::memory_order_relaxed);
+		result.rx_frames = telemetry_.rx_frames.load(std::memory_order_relaxed);
+		result.rx_rejected = telemetry_.rx_rejected.load(std::memory_order_relaxed);
+		result.rx_nofit = telemetry_.rx_nofit.load(std::memory_order_relaxed);
+		result.rx_capped = telemetry_.rx_capped.load(std::memory_order_relaxed);
+		result.err_frames = telemetry_.err_frames.load(std::memory_order_relaxed);
+		result.busoff_events = telemetry_.busoff_events.load(std::memory_order_relaxed);
+		result.skipped_cycles = telemetry_.skipped_cycles.load(std::memory_order_relaxed);
+		result.last_rx_ts_ns = telemetry_.last_rx_ts_ns.load(std::memory_order_relaxed);
+		return result;
+	}
 	[[nodiscard]] bool running() const { return running_.load(); }
 
 private:
@@ -102,7 +116,19 @@ private:
 	struct Impl;
 	std::unique_ptr<Impl> impl_;
 	std::atomic<bool> running_{false};
-	mutable Telemetry telemetry_;
+	static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
+	struct Counters {
+		std::atomic<std::uint64_t> tx_frames{0};
+		std::atomic<std::uint64_t> tx_failed{0};
+		std::atomic<std::uint64_t> rx_frames{0};
+		std::atomic<std::uint64_t> rx_rejected{0};
+		std::atomic<std::uint64_t> rx_nofit{0};
+		std::atomic<std::uint64_t> rx_capped{0};
+		std::atomic<std::uint64_t> err_frames{0};
+		std::atomic<std::uint64_t> busoff_events{0};
+		std::atomic<std::uint64_t> skipped_cycles{0};
+		std::atomic<std::uint64_t> last_rx_ts_ns{0};
+	} telemetry_;
 };
 
 // 组合根调用: 向 bus 工厂注册 "canfd" (幂等, 重复返回 false)

@@ -198,6 +198,7 @@ struct CanFdMaster::Impl
 	// ── 循环态 (总线线程唯一写者; start() 复位) ──
 	std::vector<NodeFeedback> fb;
 	std::vector<std::uint64_t> last_seen_cycle;
+	std::vector<std::uint64_t> last_rx_ns;
 	std::uint64_t cycle = 0;
 	std::uint64_t last_cmd_seq = 0;   // 读门控: seq 变化才全量 read (RT 纪律)
 
@@ -253,6 +254,7 @@ bool CanFdMaster::start(const MasterConfig &cfg)
 	impl_->safety.resize(n);
 	impl_->fb.assign(n, NodeFeedback{});
 	impl_->last_seen_cycle.assign(n, kNeverSeen);
+	impl_->last_rx_ns.assign(n, 0);
 	impl_->cmd.assign(n, NodeCommand{});
 	impl_->snap.assign(n, NodeSnapshot{});
 	impl_->intent.reset(new std::atomic<std::uint8_t>[n]);
@@ -541,7 +543,7 @@ void CanFdMaster::busLoopMain()
 		if (clockNowNs() - next > period_ns)
 		{
 			next = clockNowNs();
-			++telemetry_.skipped_cycles;
+			telemetry_.skipped_cycles.fetch_add(1, std::memory_order_relaxed);
 		}
 		sleepUntilNs(next);
 	}
@@ -591,10 +593,10 @@ void CanFdMaster::rxDrain(std::size_t cap)
 		// 错误帧分流 (CAN_ERR_FLAG 位): BUSOFF/RESTARTED 两根线 + 计数记账
 		if ((can_id & CAN_ERR_FLAG) != 0u)
 		{
-			++telemetry_.err_frames;
+			telemetry_.err_frames.fetch_add(1, std::memory_order_relaxed);
 			if ((can_id & CAN_ERR_BUSOFF) != 0u)
 			{
-				++telemetry_.busoff_events;
+				telemetry_.busoff_events.fetch_add(1, std::memory_order_relaxed);
 				impl_->bus_off = true;
 			}
 			if ((can_id & CAN_ERR_RESTARTED) != 0u)
@@ -607,7 +609,7 @@ void CanFdMaster::rxDrain(std::size_t cap)
 		const std::size_t i = impl_->findNodeByRecvId(can_id & 0x7FFu);
 		if (i == n)
 		{
-			++telemetry_.rx_nofit;
+			telemetry_.rx_nofit.fetch_add(1, std::memory_order_relaxed);
 			continue;
 		}
 		const std::uint8_t * data = (r == 16) ? cf->data :
@@ -616,16 +618,17 @@ void CanFdMaster::rxDrain(std::size_t cap)
 			reinterpret_cast<const canfd_frame *>(impl_->rx_buf)->len;
 		if (!impl_->proto[i]->decode(data, dlen, impl_->rx_fb, impl_->cfg.nodes[i].ratio))
 		{
-			++telemetry_.rx_rejected;
+			telemetry_.rx_rejected.fetch_add(1, std::memory_order_relaxed);
 			continue;
 		}
 		impl_->fb[i] = impl_->rx_fb;
 		impl_->last_seen_cycle[i] = impl_->cycle;
-		++telemetry_.rx_frames;
+		impl_->last_rx_ns[i] = static_cast<std::uint64_t>(clockNowNs());
+		telemetry_.rx_frames.fetch_add(1, std::memory_order_relaxed);
 	}
 	if (capped)
 	{
-		++telemetry_.rx_capped;   // 排空触顶 (P4: 刷帧总线的诊断线索)
+		telemetry_.rx_capped.fetch_add(1, std::memory_order_relaxed);   // 排空触顶 (P4: 刷帧总线的诊断线索)
 	}
 }
 
@@ -681,7 +684,7 @@ void CanFdMaster::txOne(std::size_t k)
  encode 拒收 (非有限/kd=0 等): 计 tx_failed 不 return——P1 红线下仍须发帧,
  回退安全怠速 (该帧协议必收: idle 形态由状态机产出, 无非法值)
 		*/
-		++telemetry_.tx_failed;
+		telemetry_.tx_failed.fetch_add(1, std::memory_order_relaxed);
 		impl_->slot_cmd = ns.idle_command();
 		// fn 覆写为回退帧长度 (2026-10-28 审核修: 原 fn=0 带进帧组装 →
 		// can_dlc=0 空帧替代 idle, P1 红线静默失效)
@@ -705,11 +708,11 @@ void CanFdMaster::txOne(std::size_t k)
 		std::memcpy(cf.data, impl_->tx_payload, fn);
 		if (::write(impl_->sock, &cf, sizeof(cf)) == static_cast<ssize_t>(sizeof(cf)))
 		{
-			++telemetry_.tx_frames;
+			telemetry_.tx_frames.fetch_add(1, std::memory_order_relaxed);
 		}
 		else
 		{
-			++telemetry_.tx_failed;   // ENOBUFS = qdisc 溢出 = 循环落后于总线, 与 overrun 同级
+			telemetry_.tx_failed.fetch_add(1, std::memory_order_relaxed);   // ENOBUFS = qdisc 溢出 = 循环落后于总线, 与 overrun 同级
 		}
 	}
 	else
@@ -721,11 +724,11 @@ void CanFdMaster::txOne(std::size_t k)
 		std::memcpy(fdf.data, impl_->tx_payload, fn);
 		if (::write(impl_->sock, &fdf, sizeof(fdf)) == static_cast<ssize_t>(sizeof(fdf)))
 		{
-			++telemetry_.tx_frames;
+			telemetry_.tx_frames.fetch_add(1, std::memory_order_relaxed);
 		}
 		else
 		{
-			++telemetry_.tx_failed;
+			telemetry_.tx_failed.fetch_add(1, std::memory_order_relaxed);
 		}
 	}
 }
@@ -761,12 +764,14 @@ void CanFdMaster::publishSnapshot()
 	const std::size_t n = impl_->cfg.nodes.size();
 	for (std::size_t i = 0; i < n; ++i)
 	{
-		impl_->snap[i].fb = impl_->fb[i];
-		impl_->snap[i].state =
-			(impl_->last_seen_cycle[i] == kNeverSeen ||
-				impl_->cycle - impl_->last_seen_cycle[i] > impl_->cfg.stale_cycles)
-			? NeutralState::kUnknown   // 信念撤销 (陈旧/未见过覆盖): 不改状态机内部
-			: impl_->safety[i]->state();
+		auto & sample = impl_->snap[i];
+		const bool fresh = impl_->last_rx_ns[i] != 0 &&
+			impl_->last_seen_cycle[i] != kNeverSeen &&
+			impl_->cycle - impl_->last_seen_cycle[i] <= impl_->cfg.stale_cycles;
+		sample.fb = impl_->fb[i];
+		sample.stamp_ns = impl_->last_rx_ns[i];
+		sample.valid = fresh;
+		sample.state = fresh ? impl_->safety[i]->state() : NeutralState::kUnknown;
 	}
 		canfdPublishAggregate();
 	impl_->state_ch.publish(impl_->snap);

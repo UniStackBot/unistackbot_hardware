@@ -121,18 +121,28 @@ int main(int argc, char ** argv)
 	MasterConfig cfg = makeCfg(master_if);
 	check(m.start(cfg), "start 成功");
 	check(m.running(), "running 置位");
+	spin(30);
+	std::vector<NodeSnapshot> first(2);
+	check(m.take_state(first) && !first[0].valid && !first[0].stamp_ns, "before first RX");
 	FakeMotor motor1(0x01, 0x11, DmMotorType::kDm4310, motor_if);
 	FakeMotor motor2(0x02, 0x12, DmMotorType::kDm4310, motor_if);
 	motor1.start();
 	motor2.start();
-	spin(300);   // ~150 拍
+	spin(60);
+	const auto live = states(m)[0];
+	spin(240);
+	const auto snapshot = states(m);
+	const auto later = snapshot[0];
+	check(live.valid && live.stamp_ns && later.valid && later.stamp_ns > live.stamp_ns,
+		"RX monotonic stamp advances");
+	spin(10);   // ~150 拍
 	{
 		const auto t = m.telemetry();
 		check(t.tx_frames > 100, "P1 红线: 每拍必发 (tx>100 @150 拍)");
 		check(t.rx_frames > 100, "rx 分发 (FakeMotor 回显)");
 		check(t.rx_rejected == 0 && t.rx_nofit == 0, "零拒收零错投");
 		check(t.skipped_cycles == 0, "零追帧跳过");
-		auto st = states(m);
+		const auto & st = snapshot;
 		check(st[0].state == NeutralState::kReady, "节点1 kReady (err=0)");
 		check(st[1].state == NeutralState::kReady, "节点2 kReady");
 	}
@@ -196,6 +206,11 @@ int main(int argc, char ** argv)
 	// ---- [陈旧] silent → kUnknown 信念撤销 ----
 	motor1.set_silent(true);
 	spin(300);   // > stale_cycles (100ms)
+	const auto stale = states(m)[0];
+	spin(30);
+	const auto frozen = states(m)[0];
+	check(!stale.valid && stale.stamp_ns && !frozen.valid && frozen.stamp_ns == stale.stamp_ns,
+		"stale RX stamp frozen");
 	check(states(m)[0].state == NeutralState::kUnknown, "silent→kUnknown (陈旧覆盖)");
 	check(m.state() == NeutralState::kUnknown, "段级 state worst-of → kUnknown");
 	motor1.set_silent(false);

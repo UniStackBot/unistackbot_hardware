@@ -25,6 +25,9 @@
  *       -I../include -I../../bus/include -I../../protocol/include -I../../statemachine/include \
  *       -I../../../unistackbot_common -o /tmp/test_serial_master && /tmp/test_serial_master
  */
+#include <fcntl.h>
+#include <unistd.h>
+#include <cstdlib>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -76,12 +79,12 @@ constexpr std::uint8_t kNodeB = 7;
 class FakeMotor
 {
 public:
-	std::uint32_t error_bits = 0;   // 注入: 反馈帧 error 字段
-	std::uint64_t cmd_frames = 0;
-	double last_position[16] = {};
-	std::uint8_t last_mode[16] = {};
-	bool ever_run[16] = {false};   // 粘性: 帧上出现过 mode1 (意图握手帧只发一拍, 采样窗口不可靠)
-	bool last_watchdog[16] = {};
+	std::atomic<std::uint32_t> error_bits{0};   // 注入: 反馈帧 error 字段
+	std::atomic<std::uint64_t> cmd_frames{0};
+	std::atomic<double> last_position[16]{};
+	std::atomic<std::uint8_t> last_mode[16]{};
+	std::atomic<bool> ever_run[16]{};   // 粘性: 帧上出现过 mode1 (意图握手帧只发一拍, 采样窗口不可靠)
+	std::atomic<bool> last_watchdog[16]{};
 
 	// responder: 输入写入字节 → 输出应答字节
 	std::size_t respond(const std::uint8_t *in, std::size_t n, std::uint8_t *out)
@@ -166,6 +169,45 @@ MasterConfig makeCfg()
 	return cfg;
 }
 
+// Real termios transport, one simulated motor. No responder thread is needed.
+void testPtyFreshness()
+{
+	const int fd = posix_openpt(O_RDWR | O_NOCTTY | O_NONBLOCK);
+	if (fd < 0 || grantpt(fd) || unlockpt(fd) || !ptsname(fd)) {
+		check(false, "open PTY");
+		if (fd >= 0) close(fd);
+		return;
+	}
+	SerialMaster master;
+	auto cfg = makeCfg();
+	cfg.endpoint = ptsname(fd);
+	cfg.nodes.resize(1);
+	check(master.start(cfg), "PTY start");
+	StateFrame frame(1);
+	auto sample = [&](int ms) {
+		std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+		check(master.take_state(frame), "PTY snapshot published");
+		return frame.front();
+	};
+	auto first = sample(40);
+	check(!first.valid && !first.stamp_ns, "PTY before first RX");
+	FakeMotor motor;
+	std::uint8_t cmd[20]{}, response[26]{};
+	auto reply = [&] {
+		check(read(fd, cmd, sizeof cmd) == 20 && motor.respond(cmd, 20, response) == 26 &&
+			write(fd, response, 26) == 26, "PTY reply");
+		return sample(35);
+	};
+	const auto a = reply();
+	const auto b = reply();
+	check(a.valid && a.stamp_ns && b.valid && b.stamp_ns > a.stamp_ns, "PTY advancing RX");
+	const auto stale = sample(200);
+	check(!stale.valid && stale.state == NeutralState::kUnknown && stale.stamp_ns == b.stamp_ns &&
+		sample(25).stamp_ns == b.stamp_ns, "PTY stale, timestamp frozen");
+	master.stop();
+	close(fd);
+}
+
 // 写失败注入包装器 (FakeTransport 本体不动): 前 fail_next_writes 次 write 返回 -1
 class FlakyWriteTransport final : public unistackbot_serial::IoTransport
 {
@@ -175,7 +217,7 @@ public:
 	{
 	}
 
-	std::size_t fail_next_writes = 0;
+	std::atomic<std::size_t> fail_next_writes{0};
 
 	ssize_t read(std::uint8_t *buf, std::size_t cap) override
 	{
@@ -205,7 +247,7 @@ private:
 
 }  // namespace
 
-int main()
+int main(int argc, char **argv)
 {
 	// ⑦ 工厂注册 (组合根职责的测试模拟)
 	check(unistackbot_serial::registerToMasterFactory(), "register serial to factory");
@@ -213,6 +255,8 @@ int main()
 	check(from_factory != nullptr, "factory creates serial");
 	check(unistackbot_serial::registerToMasterFactory() == false, "duplicate register rejected");
 
+	testPtyFreshness();
+	if (argc == 2 && std::strcmp(argv[1], "--pty-only") == 0) return g_fail ? 1 : 0;
 	// 用工厂产物跑全链
 	SerialMaster *m = dynamic_cast<SerialMaster *>(from_factory.get());
 	check(m != nullptr, "dynamic cast ok");
@@ -226,6 +270,7 @@ int main()
 	auto fake = std::make_unique<FakeTransport>([motor](const std::uint8_t *in, std::size_t n, std::uint8_t *out) {
 			return motor->respond(in, n, out);
 		});
+	auto closed = fake->closeSignal();
 	FakeTransport *fake_raw = fake.get();
 	m->attach_transport(std::move(fake));
 
@@ -318,7 +363,7 @@ int main()
 
 	m->stop();
 	check(!m->running(), "stopped");
-	check(fake_raw->closed(), "transport closed by stop");
+	check(closed->load(), "transport closed by stop");
 
 	// ⑧ tx 失败遥测: 写失败注入 (下一时隙盲发重试)
 	auto motor2 = std::make_shared<FakeMotor>();
@@ -343,7 +388,7 @@ int main()
 	auto fake3 = std::make_unique<FakeTransport>([motor3](const std::uint8_t *in, std::size_t n, std::uint8_t *out) {
 			return motor3->respond(in, n, out);
 		});
-	FakeTransport *fake3_raw = fake3.get();
+	auto closed3 = fake3->closeSignal();
 	m->attach_transport(std::move(fake3));
 	check(m->start(makeCfg()), "restart after stop");
 	check(m->running(), "restart running");
@@ -360,7 +405,7 @@ int main()
 	check(motor3->last_mode[kNodeA] == 1, "quick_stop latch cleared on restart");
 	check(m->state() == NeutralState::kEnabled, "state after restart");
 	m->stop();
-	check(fake3_raw->closed(), "second stop closes transport");
+	check(closed3->load(), "second stop closes transport");
 
 	// ---- ⑧ 组合模型装配预演 (2026-10-21): 名解析/混型/kind 校验/诊断 (装配级,
 	//      不需帧回环 —— dm 协议帧内容无关, 只验 start 的工厂与校验路径) ----

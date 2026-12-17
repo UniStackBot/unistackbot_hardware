@@ -82,6 +82,7 @@ struct SerialMaster::Impl
 		std::vector<std::unique_ptr<NodeSafety>> safety;   // 状态机住总线线程 (零锁;
 		                                                   // start 期经工厂自建, 循环期不换)
 		std::vector<std::uint64_t> last_seen_cycle;
+		std::vector<std::uint64_t> last_rx_ns;
 		std::uint64_t cycle = 0;
 		uint64_t last_cmd_seq = 0;      // 读门控: cmd_ch.seq() 变化才全量 read (RT 纪律,
 		                                // 全量读从每时隙降为每命令)
@@ -157,6 +158,7 @@ bool SerialMaster::start(const MasterConfig &cfg)
 	impl_->cycle_.safety.resize(n);
 	impl_->cycle_.fb.assign(n, NodeFeedback{});
 	impl_->cycle_.last_seen_cycle.assign(n, 0);
+	impl_->cycle_.last_rx_ns.assign(n, 0);
 	impl_->work_.cmd.assign(n, unistackbot_protocol::NodeCommand{});
 	impl_->work_.snap.assign(n, NodeSnapshot{});
 	impl_->intent.reset(new std::atomic<std::uint8_t>[n]);   // 默认构造 = 零值
@@ -416,7 +418,7 @@ void SerialMaster::busLoopMain()
 			{
 				const std::uint64_t skip = static_cast<std::uint64_t>(behind / slot_ns) + 1;
 				target += static_cast<std::int64_t>(skip) * slot_ns;
-				telemetry_.skipped_slots += skip;
+				telemetry_.skipped_slots.fetch_add(skip, std::memory_order_relaxed);
 			}
 			sleepUntilNs(target);
 			runSlot(k);
@@ -436,18 +438,18 @@ void SerialMaster::runSlot(std::size_t k)
 	{
 		// encode 拒收 (非有限输入等): 计 tx_failed 但**不 return**——反馈排空与状态机
 		// 更新必须继续 (2026-10-21 审查 P0: 早退曾饿死安全机, 总线"看着活着")
-		++telemetry_.tx_failed;
+		telemetry_.tx_failed.fetch_add(1, std::memory_order_relaxed);
 	}
 	else
 	{
 		const ssize_t written = impl_->io->write(impl_->work_.tx_frame, fn);
 		if (written == static_cast<ssize_t>(fn))
 		{
-			++telemetry_.tx_frames;
+			telemetry_.tx_frames.fetch_add(1, std::memory_order_relaxed);
 		}
 		else
 		{
-			++telemetry_.tx_failed;
+			telemetry_.tx_failed.fetch_add(1, std::memory_order_relaxed);
 		}
 	}
 
@@ -547,19 +549,24 @@ void SerialMaster::classifyFrame(const ExtractedFrame &frame)
 {
 	if (!impl_->proto[0]->decode(frame.bytes, frame.len, impl_->work_.rx_fb, impl_->cfg.nodes[0].ratio))   // 探路取 node_id 定槽 (契约: id 解码不依赖 ratio)
 	{
-		++telemetry_.rx_rejected;
+		telemetry_.rx_rejected.fetch_add(1, std::memory_order_relaxed);
 		return;
 	}
 	const std::size_t i = findNode(impl_->work_.rx_fb.node_id);
 	if (i == impl_->cfg.nodes.size())
 	{
-		++telemetry_.rx_nofit;
+		telemetry_.rx_nofit.fetch_add(1, std::memory_order_relaxed);
 		return;
 	}
-	(void)impl_->proto[i]->decode(frame.bytes, frame.len, impl_->work_.rx_fb, impl_->cfg.nodes[i].ratio);   // 槽位协议+ratio 正式解码覆写
+	// Only a successful decode with the actual node's protocol can renew health.
+	if (!impl_->proto[i]->decode(frame.bytes, frame.len, impl_->work_.rx_fb, impl_->cfg.nodes[i].ratio)) {
+		telemetry_.rx_rejected.fetch_add(1, std::memory_order_relaxed);
+		return;
+	}
 	impl_->cycle_.fb[i] = impl_->work_.rx_fb;
 	impl_->cycle_.last_seen_cycle[i] = impl_->cycle_.cycle;
-	++telemetry_.rx_frames;
+	impl_->cycle_.last_rx_ns[i] = static_cast<std::uint64_t>(clockNowNs());
+	telemetry_.rx_frames.fetch_add(1, std::memory_order_relaxed);
 }
 
 std::size_t SerialMaster::findNode(std::uint8_t node_id) const
@@ -579,11 +586,13 @@ void SerialMaster::publishSnapshot()
 	const std::size_t n = impl_->cfg.nodes.size();
 	for (std::size_t i = 0; i < n; ++i)
 	{
-		impl_->work_.snap[i].fb = impl_->cycle_.fb[i];
-		impl_->work_.snap[i].state =
-			(impl_->cycle_.cycle - impl_->cycle_.last_seen_cycle[i] > impl_->cfg.stale_cycles)
-			? NeutralState::kUnknown
-			: impl_->cycle_.safety[i]->state();
+		auto & sample = impl_->work_.snap[i];
+		const bool fresh = impl_->cycle_.last_rx_ns[i] != 0 &&
+			impl_->cycle_.cycle - impl_->cycle_.last_seen_cycle[i] <= impl_->cfg.stale_cycles;
+		sample.fb = impl_->cycle_.fb[i];
+		sample.stamp_ns = impl_->cycle_.last_rx_ns[i];
+		sample.valid = fresh;
+		sample.state = fresh ? impl_->cycle_.safety[i]->state() : NeutralState::kUnknown;
 	}
 	impl_->state_ch.publish(impl_->work_.snap);
 	{   // FIX-4b: 聚合粗态独立原子面 (state() 消费; 完整帧仅 take_state 单读者)。
@@ -621,6 +630,7 @@ void SerialMaster::resetCycleState()
 	impl_->cycle_.fb.clear();
 	impl_->cycle_.safety.clear();
 	impl_->cycle_.last_seen_cycle.clear();
+	impl_->cycle_.last_rx_ns.clear();
 	impl_->cycle_.cycle = 0;
 	impl_->cycle_.last_cmd_seq = 0;
 }
