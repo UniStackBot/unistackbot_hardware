@@ -273,6 +273,7 @@ void UdpMaster::stop()
 void UdpMaster::pumpMain()
 {
 	unistackbot_common::rt_tune::apply(pump_cpu_, pump_prio_, 0, "udp_bus");
+	timing_.reset(period_.count());
 	auto next = std::chrono::steady_clock::now();
 	while (running_.load(std::memory_order_acquire))
 	{
@@ -486,7 +487,7 @@ void UdpMaster::pumpMain()
 		if (cmd_ch_.seq() != last_cmd_seq_)
 		{
 			// A bounded read miss leaves the previous frame and sequence intact.
-			(void)cmd_ch_.read(cmd_rx_.data(), cmd_rx_.size(), last_cmd_seq_);
+			(void)cmd_ch_.read(cmd_rx_.data(), cmd_rx_.size(), last_cmd_seq_, &cmd_publish_ns_);
 		}
 		const bool cmd_live = last_cmd_seq_ != invalidated_cmd_seq_ &&
 			cmd_ch_.frameKind(last_cmd_seq_) == decltype(cmd_ch_)::FrameKind::kLive;
@@ -566,6 +567,7 @@ void UdpMaster::pumpMain()
 		if (unistackbot_protocol::encodeBoardControlV2(eff_.data(), n_, layout_, words, tx_, sizeof(tx_)))
 		{
 			tx_[0] = static_cast<std::uint8_t>(now & 0xFF);   // ts 滚动章
+			timing_.tx(nowNs(), cmd_live ? last_cmd_seq_ : 0, cmd_publish_ns_);
 			sendto(sock_, tx_, sizeof(tx_), 0,
 				reinterpret_cast<const sockaddr *>(&board_addr_), sizeof(board_addr_));
 		}
@@ -581,11 +583,13 @@ void UdpMaster::pumpMain()
 			if (unistackbot_protocol::encodeBoardControlV2(eff_.data(), n_, layout_, safe_words, tx_, sizeof(tx_)))
 			{
 				tx_[0] = static_cast<std::uint8_t>(now & 0xFF);
+				timing_.tx(nowNs(), cmd_live ? last_cmd_seq_ : 0, cmd_publish_ns_);
 				sendto(sock_, tx_, sizeof(tx_), 0,
 					reinterpret_cast<const sockaddr *>(&board_addr_), sizeof(board_addr_));
 			}
 		}
 
+		timing_.finish();
 		if (reset_frame)
 		{
 			--reset_beats_left_;

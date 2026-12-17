@@ -175,10 +175,23 @@ enum class ParamStatus : std::uint8_t
 	kError,         // 事务失败 (协议否定应答/参数拒绝等)
 };
 
+struct BusTimingStats
+{
+	std::uint64_t period_target_ns{}, tx_cycles{}, period_min_ns{}, period_max_ns{}, period_p99_ns{};
+	double period_mean_ns{};
+	std::uint64_t jitter_max_ns{}, period_overruns{};
+	std::uint64_t cmd_wait_count{}, cmd_wait_min_ns{}, cmd_wait_max_ns{}, cmd_wait_p99_ns{};
+	double cmd_wait_mean_ns{};
+	std::uint64_t repeated_cmd_cycles{}, skipped_cycles{};
+};
+
 class MasterBase
 {
 public:
 	virtual ~MasterBase() = default;
+
+	// Single diagnostics consumer. Other masters may omit timing instrumentation.
+	[[nodiscard]] virtual BusTimingStats timing_stats() const { return {}; }
 
 	// 生命周期: 装配配置并启动 (组合模型: 协议内芯与状态机 start 期按节点表
 	// per-node 经工厂自建; 名字解析/交叉校验/诊断纪律见 MasterConfig 注释。

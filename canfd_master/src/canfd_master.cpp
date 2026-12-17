@@ -432,6 +432,7 @@ void CanFdMaster::busLoopMain()
 
 	const std::size_t n = impl_->cfg.nodes.size();
 	const std::int64_t period_ns = static_cast<std::int64_t>(kNsPerSec / impl_->cfg.rate_hz);
+	timing_.reset(period_ns);
 	/*
  排空帧数硬上限 (P4): 2×节点数 + 余量。期望每拍 n 帧回显; 上限防坏节点
  刷总线把整拍预算吃光 (超限帧留在内核队列由下拍继续, 计 rx_capped)
@@ -543,9 +544,11 @@ void CanFdMaster::busLoopMain()
 		if (clockNowNs() - next > period_ns)
 		{
 			next = clockNowNs();
+			timing_.skip(1);
 			telemetry_.skipped_cycles.fetch_add(1, std::memory_order_relaxed);
 		}
 		sleepUntilNs(next);
+		timing_.finish();
 	}
 }
 
@@ -662,7 +665,7 @@ void CanFdMaster::txOne(std::size_t k)
 		if (impl_->cmd_ch.seq() != impl_->last_cmd_seq)
 		{
 			uint64_t rseq = 0;
-			if (impl_->cmd_ch.read(impl_->cmd.data(), impl_->cmd.size(), rseq))
+			if (impl_->cmd_ch.read(impl_->cmd.data(), impl_->cmd.size(), rseq, &cmd_publish_ns_))
 				impl_->last_cmd_seq = rseq;
 		}
 		if (impl_->cmd_ch.frameKind(impl_->last_cmd_seq) != SpscExchangeBuffer<NodeCommand>::FrameKind::kLive)
@@ -706,6 +709,7 @@ void CanFdMaster::txOne(std::size_t k)
 		cf.can_id = spec.can_send_id;
 		cf.can_dlc = static_cast<std::uint8_t>(fn);
 		std::memcpy(cf.data, impl_->tx_payload, fn);
+		timing_.tx(clockNowNs(), impl_->last_cmd_seq, cmd_publish_ns_);
 		if (::write(impl_->sock, &cf, sizeof(cf)) == static_cast<ssize_t>(sizeof(cf)))
 		{
 			telemetry_.tx_frames.fetch_add(1, std::memory_order_relaxed);
@@ -722,6 +726,7 @@ void CanFdMaster::txOne(std::size_t k)
 		fdf.len = static_cast<std::uint8_t>(fn);
 		fdf.flags = CANFD_BRS;   // FD 帧数据段速率切换 (BRS 不置 = 全程仲裁速率, 慢 4~10 倍)
 		std::memcpy(fdf.data, impl_->tx_payload, fn);
+		timing_.tx(clockNowNs(), impl_->last_cmd_seq, cmd_publish_ns_);
 		if (::write(impl_->sock, &fdf, sizeof(fdf)) == static_cast<ssize_t>(sizeof(fdf)))
 		{
 			telemetry_.tx_frames.fetch_add(1, std::memory_order_relaxed);

@@ -183,6 +183,7 @@ void testPtyFreshness()
 	cfg.endpoint = ptsname(fd);
 	cfg.nodes.resize(1);
 	check(master.start(cfg), "PTY start");
+	master.publish_cmd(CmdFrame(1));
 	StateFrame frame(1);
 	auto sample = [&](int ms) {
 		std::this_thread::sleep_for(std::chrono::milliseconds(ms));
@@ -204,6 +205,8 @@ void testPtyFreshness()
 	const auto stale = sample(200);
 	check(!stale.valid && stale.state == NeutralState::kUnknown && stale.stamp_ns == b.stamp_ns &&
 		sample(25).stamp_ns == b.stamp_ns, "PTY stale, timestamp frozen");
+	const auto stats = master.timing_stats();
+	check(stats.tx_cycles && stats.cmd_wait_count && stats.repeated_cmd_cycles, "PTY timing snapshot");
 	master.stop();
 	close(fd);
 }
@@ -297,6 +300,11 @@ int main(int argc, char **argv)
 	cmd[1].watchdog_enable = true;
 	m->publish_cmd(cmd);
 	std::this_thread::sleep_for(std::chrono::milliseconds(80));
+	const auto timing = m->timing_stats();
+	check(timing.tx_cycles > 1 && timing.period_target_ns && timing.period_min_ns &&
+		timing.period_p99_ns <= timing.period_max_ns && timing.cmd_wait_count &&
+		timing.cmd_wait_min_ns <= timing.cmd_wait_p99_ns && timing.cmd_wait_p99_ns <= timing.cmd_wait_max_ns &&
+		timing.repeated_cmd_cycles, "TX period, new command latency and repeated cycles");
 	check(motor->last_mode[kNodeA] == 1, "run mode on wire");
 	check(std::fabs(motor->last_position[kNodeA] - 1.234) < 1e-3, "position roundtrip A");
 	check(std::fabs(motor->last_position[kNodeB] + 0.5) < 1e-3, "position roundtrip B");

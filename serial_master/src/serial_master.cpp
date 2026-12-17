@@ -339,6 +339,7 @@ void SerialMaster::busLoopMain()
 	unistackbot_common::rt_tune::apply(impl_->cfg.cpu_affinity, impl_->cfg.thread_priority, 0, "serial_bus");
 
 	const std::int64_t period_ns = static_cast<std::int64_t>(kNsPerSec / impl_->cfg.rate_hz);
+	timing_.reset(period_ns);
 	const std::int64_t slot_ns = period_ns / static_cast<std::int64_t>(impl_->cfg.nodes.size());
 	const std::size_t n = impl_->cfg.nodes.size();
 	std::int64_t base = clockNowNs() + period_ns;
@@ -418,11 +419,13 @@ void SerialMaster::busLoopMain()
 			{
 				const std::uint64_t skip = static_cast<std::uint64_t>(behind / slot_ns) + 1;
 				target += static_cast<std::int64_t>(skip) * slot_ns;
+				timing_.skip(skip);
 				telemetry_.skipped_slots.fetch_add(skip, std::memory_order_relaxed);
 			}
 			sleepUntilNs(target);
 			runSlot(k);
 		}
+		timing_.finish();
 		base += period_ns;
 		++impl_->cycle_.cycle;
 		publishSnapshot();
@@ -442,6 +445,7 @@ void SerialMaster::runSlot(std::size_t k)
 	}
 	else
 	{
+		timing_.tx(clockNowNs(), impl_->cycle_.last_cmd_seq, cmd_publish_ns_);
 		const ssize_t written = impl_->io->write(impl_->work_.tx_frame, fn);
 		if (written == static_cast<ssize_t>(fn))
 		{
@@ -509,7 +513,7 @@ void SerialMaster::resolveSlotCmd(std::size_t k)
 	if (impl_->cmd_ch.seq() != impl_->cycle_.last_cmd_seq)
 	{
 		uint64_t rseq = 0;
-		if (impl_->cmd_ch.read(impl_->work_.cmd.data(), impl_->work_.cmd.size(), rseq))
+		if (impl_->cmd_ch.read(impl_->work_.cmd.data(), impl_->work_.cmd.size(), rseq, &cmd_publish_ns_))
 			impl_->cycle_.last_cmd_seq = rseq;
 	}
 	if (impl_->cmd_ch.frameKind(impl_->cycle_.last_cmd_seq) != impl_->cmd_ch.FrameKind::kLive)

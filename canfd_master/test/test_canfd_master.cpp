@@ -162,6 +162,11 @@ int main(int argc, char ** argv)
 		cmds[0].tau = 0.0;
 		m.publish_cmd(cmds);
 		spin(2000);   // ~1000 拍 PD 收敛 (ω=2.5, ~5 时间常数)
+		const auto timing = m.timing_stats();
+		check(timing.tx_cycles > 1 && timing.period_target_ns && timing.period_min_ns &&
+			timing.period_p99_ns <= timing.period_max_ns && timing.cmd_wait_count &&
+			timing.cmd_wait_min_ns <= timing.cmd_wait_p99_ns && timing.cmd_wait_p99_ns <= timing.cmd_wait_max_ns &&
+			timing.repeated_cmd_cycles, "TX period, new command latency and repeated cycles");
 		auto st = states(m);
 		check(st[0].fb.position > 0.9 && st[0].fb.position < 1.1, "位置收敛 (FakeMotor PD 跟踪)");
 		check(st[1].state == NeutralState::kReady, "节点2 idle 帧不使能");

@@ -208,6 +208,11 @@ int main()
 		cmds[1] = {NodeMode::kRun, true, 0, 0.0, 0.3, 0, 0};
 		master.publish_cmd(cmds, 2);
 		msleep(150);
+		const auto timing = master.timing_stats();
+		check(timing.tx_cycles > 1 && timing.period_target_ns && timing.period_min_ns &&
+			timing.period_p99_ns <= timing.period_max_ns && timing.cmd_wait_count &&
+			timing.cmd_wait_min_ns <= timing.cmd_wait_p99_ns && timing.cmd_wait_p99_ns <= timing.cmd_wait_max_ns &&
+			timing.repeated_cmd_cycles, "TX period, new command latency and repeated cycles");
 		auto d = master.diag();
 		check(d.confirmed[0], "bus0 (PCL) 模式已确认 (status 回显, 全部在册槽)");
 		check(!d.confirmed[3] && d.word[3] == 0x00, "bus4 word=0x00 永不确认 (待现场)");

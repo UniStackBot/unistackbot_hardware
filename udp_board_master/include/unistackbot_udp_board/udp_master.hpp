@@ -43,6 +43,7 @@
 #include <vector>
 
 #include "unistackbot_bus/master_base.hpp"
+#include "unistackbot_bus/bus_timing.hpp"
 #include "unistackbot_statemachine/board_safety.hpp"
 #include "unistackbot_statemachine/node_safety_factory.hpp"
 #include "sp_latest/spsc_exchange_buffer.hpp"   // D1 FIX-4b: 槽所有权 CAS 交接 (无数据竞争)
@@ -97,7 +98,13 @@ public:
 	};
 	[[nodiscard]] BoardDiag diag() const;
 
+	[[nodiscard]] unistackbot_bus::BusTimingStats timing_stats() const override {
+		return timing_.snapshot();
+	}
+
 private:
+	unistackbot_bus::BusTiming timing_;
+	std::uint64_t cmd_publish_ns_ = 0;
 	void pumpMain();
 	[[nodiscard]] bool openSocket(const std::string &endpoint);
 

@@ -7,6 +7,7 @@
 #include <memory>
 
 #include "unistackbot_bus/master_base.hpp"
+#include "unistackbot_bus/bus_timing.hpp"
 #include "unistackbot_protocol/protocol_core.hpp"
 #include "unistackbot_statemachine/node_safety.hpp"
 #include "unistackbot_serial/framer.hpp"
@@ -91,7 +92,13 @@ public:
 	}
 	[[nodiscard]] bool running() const { return running_.load(); }
 
+	[[nodiscard]] unistackbot_bus::BusTimingStats timing_stats() const override {
+		return timing_.snapshot();
+	}
+
 private:
+	unistackbot_bus::BusTiming timing_;
+	std::uint64_t cmd_publish_ns_ = 0;
 	// ── 总线循环结构 (全部总线线程侧调用; 详见文件头注释) ──
 	void busLoopMain();
 	void runSlot(std::size_t k);
