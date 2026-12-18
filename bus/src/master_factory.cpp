@@ -90,6 +90,20 @@ bool parseDisabledPolicy(const RawJointSpec & joint, DisabledHoldPolicy & policy
 	return true;
 }
 
+bool configureTiming(MasterConfig & cfg, std::string & error)
+{
+	if (!number(cfg.bus_params, "command_timeout_s", cfg.command_timeout_s, error)) return false;
+	const auto it = cfg.bus_params.find("timing_mode");
+	if (it == cfg.bus_params.end()) return true;
+	const auto & mode = it->second;
+	if (mode == "detached") cfg.timing_mode = TimingMode::kDetached;
+	else if (mode == "time_grid") cfg.timing_mode = TimingMode::kTimeGrid;
+	else if (mode == "phase_lock") cfg.timing_mode = TimingMode::kPhaseLock;
+	else if (mode == "hardware_paced") cfg.timing_mode = TimingMode::kHardwarePaced;
+	else { error = "invalid timing_mode=" + mode; return false; }
+	return true;
+}
+
 bool defaultConfigureBus(const RawBusSpec & raw, ResolvedBusTopology & out, std::string & error)
 {
 	ResolvedBusTopology result;
@@ -99,6 +113,7 @@ bool defaultConfigureBus(const RawBusSpec & raw, ResolvedBusTopology & out, std:
 	cfg.protocol = raw.protocol;
 	cfg.statemachine = raw.statemachine;
 	cfg.bus_params = raw.bus_params;
+	if (!configureTiming(cfg, error)) return false;
 	cfg.sensors = raw.sensors;
 	if (!number(raw.bus_params, "baudrate", cfg.baudrate, error) ||
 		!number(raw.bus_params, "thread_priority", cfg.thread_priority, error) ||

@@ -27,6 +27,7 @@ bool registerBusConfigurator(const std::string & name, BusConfigurator fn);
 // 通用协议中立默认装配：URDF joint 1:1 映射为 NodeSpec，解析 node_id/protocol/
 // statemachine/ratio/can_send_id/can_recv_id/baudrate/stale_cycles/disabled_policy
 // 并透传 bus_params 与 node.params
+[[nodiscard]] bool configureTiming(MasterConfig & cfg, std::string & error);
 [[nodiscard]] bool defaultConfigureBus(
   const RawBusSpec & raw, ResolvedBusTopology & out, std::string & error);
 

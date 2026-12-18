@@ -119,6 +119,15 @@ int main(int argc, char ** argv)
 	// ---- [活性] 主站 + FakeMotor 对打 ----
 	CanFdMaster m;
 	MasterConfig cfg = makeCfg(master_if);
+	{
+		using unistackbot_bus::TimingMode;
+		auto unsupported = cfg;
+		check(m.timing_capabilities().supports(TimingMode::kDetached), "detached capability");
+		for (auto mode : {TimingMode::kTimeGrid, TimingMode::kPhaseLock, TimingMode::kHardwarePaced}) {
+			unsupported.timing_mode = mode;
+			check(!m.start(unsupported), "reject unsupported timing before transport open");
+		}
+	}
 	check(m.start(cfg), "start 成功");
 	check(m.running(), "running 置位");
 	spin(30);
@@ -133,6 +142,8 @@ int main(int argc, char ** argv)
 	spin(240);
 	const auto snapshot = states(m);
 	const auto later = snapshot[0];
+	check(later.sequence > live.sequence && live.sequence && !later.sample_stamp_valid &&
+		!later.sample_stamp_ns, "CAN sequence, no device clock");
 	check(live.valid && live.stamp_ns && later.valid && later.stamp_ns > live.stamp_ns,
 		"RX monotonic stamp advances");
 	spin(10);   // ~150 拍
@@ -160,6 +171,20 @@ int main(int argc, char ** argv)
 		cmds[0].kp = 6.25;
 		cmds[0].kd = 5.0;   // 临界阻尼 (ζ=1, kdMax 内)
 		cmds[0].tau = 0.0;
+		cmds[0].speed = 0.25;
+		cmds[0].tau = 0.5;
+		m.publish_cmd(cmds);
+		spin(50);
+		const auto live_bits = motor1.velocity_torque.load();
+		// MIT codec truncates the midpoint of [0,4095] to 2047.
+		check((live_bits >> 12) > 2047 && (live_bits & 4095) > 2047, "CAN live velocity/torque");
+		spin(220);
+		check(motor1.velocity_torque == 0x7ff7ffu && m.timing_stats().deadline_misses,
+			"CAN deadline: zero velocity/torque wire codes");
+		m.publish_cmd(cmds);
+		spin(30);
+		check(motor1.velocity_torque == live_bits, "CAN fresh command resumes");
+		cmds[0].speed = cmds[0].tau = 0;
 		m.publish_cmd(cmds);
 		spin(2000);   // ~1000 拍 PD 收敛 (ω=2.5, ~5 时间常数)
 		const auto timing = m.timing_stats();
@@ -214,6 +239,7 @@ int main(int argc, char ** argv)
 	const auto stale = states(m)[0];
 	spin(30);
 	const auto frozen = states(m)[0];
+	check(stale.sequence && stale.sequence == frozen.sequence, "CAN stale sequence frozen");
 	check(!stale.valid && stale.stamp_ns && !frozen.valid && frozen.stamp_ns == stale.stamp_ns,
 		"stale RX stamp frozen");
 	check(states(m)[0].state == NeutralState::kUnknown, "silent→kUnknown (陈旧覆盖)");

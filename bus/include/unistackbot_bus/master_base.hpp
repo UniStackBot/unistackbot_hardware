@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <memory>
+#include <type_traits>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -81,6 +82,28 @@ struct SensorSnapshot
 // 工厂未知名→拒并列可用名。kind 交叉校验: 执行器协议节点 statemachine 必填,
 // 传感器协议节点必空。拒绝诊断必须带节点索引与总线 ID。装配实现住各主站 start
 // (私有)——提炼共享挂起, 触发器=第二个主站落地 (最小集纪律)。
+enum class TimingMode : std::uint8_t
+{ kDetached = 0, kTimeGrid = 1, kPhaseLock = 2, kHardwarePaced = 3 };
+
+struct MasterTimingCapabilities
+{
+	bool supports_detached = true;
+	bool supports_time_grid = false;
+	bool supports_phase_lock = false;
+	bool supports_hardware_paced = false;
+
+	bool supports(TimingMode mode) const noexcept
+	{
+		switch (mode) {
+		case TimingMode::kDetached: return supports_detached;
+		case TimingMode::kTimeGrid: return supports_time_grid;
+		case TimingMode::kPhaseLock: return supports_phase_lock;
+		case TimingMode::kHardwarePaced: return supports_hardware_paced;
+		}
+		return false;
+	}
+};
+
 struct MasterConfig
 {
 	// ── 段级拓扑 (endpoint/rate 必填; 两名为节点级缺省回退的简写) ──
@@ -112,6 +135,8 @@ struct MasterConfig
 	double board_feedback_timeout_s = 0.5;
 	std::unordered_map<std::string, std::string> bus_params;
 	std::vector<RawSensorSpec> sensors;
+	double command_timeout_s = 0.0;  // 0: automatic, negative: offline opt-out
+	TimingMode timing_mode = TimingMode::kDetached;
 };
 
 // 禁动轴 (motion=false) 的通用安全保持策略
@@ -159,7 +184,11 @@ struct NodeSnapshot
 	unistackbot_statemachine::NeutralState state = unistackbot_statemachine::NeutralState::kUnknown;
 	bool valid = false;          // false = 从未见过合格反馈, 或失鲜撤销
 	std::uint64_t stamp_ns = 0;  // 最近合格反馈接收时刻 (0=从未)
+	std::uint64_t sample_stamp_ns = 0;
+	bool sample_stamp_valid = false;
+	std::uint64_t sequence = 0;
 };
+static_assert(std::is_trivially_copyable_v<NodeSnapshot>);
 
 // 一拍命令载荷 (SpscExchangeBuffer 元素; 覆盖写, 取最新语义)
 using CmdFrame = std::vector<unistackbot_protocol::NodeCommand>;
@@ -182,13 +211,14 @@ struct BusTimingStats
 	std::uint64_t jitter_max_ns{}, period_overruns{};
 	std::uint64_t cmd_wait_count{}, cmd_wait_min_ns{}, cmd_wait_max_ns{}, cmd_wait_p99_ns{};
 	double cmd_wait_mean_ns{};
-	std::uint64_t repeated_cmd_cycles{}, skipped_cycles{};
+	std::uint64_t repeated_cmd_cycles{}, skipped_cycles{}, deadline_misses{};
 };
 
 class MasterBase
 {
 public:
 	virtual ~MasterBase() = default;
+	[[nodiscard]] virtual MasterTimingCapabilities timing_capabilities() const { return {}; }
 
 	// Single diagnostics consumer. Other masters may omit timing instrumentation.
 	[[nodiscard]] virtual BusTimingStats timing_stats() const { return {}; }

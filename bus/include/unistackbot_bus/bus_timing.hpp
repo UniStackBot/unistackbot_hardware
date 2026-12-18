@@ -1,4 +1,7 @@
 #pragma once
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
 #include "unistackbot_bus/master_base.hpp"
 #include "rt_stats/rt_stats.hpp"
 #include "sp_latest/spsc_slot_exchange.hpp"
@@ -15,14 +18,42 @@ class BusTiming
 	mutable unistackbot_common::SpscSlotExchange<BusTimingStats> channel_;
 	mutable BusTimingStats cached_{};
 
+	std::uint64_t timeout_ns_ = 0;
+	bool missed_ = false;
+
 public:
+	// Called before opening a transport. No floating point conversions in the pump.
+	bool configure(const MasterConfig & cfg, MasterTimingCapabilities caps)
+	{
+		if (!caps.supports(cfg.timing_mode)) {
+			std::fprintf(stderr, "unsupported timing_mode=%u (requires detached)\n",
+				static_cast<unsigned>(cfg.timing_mode));
+			return false;
+		}
+		if (!std::isfinite(cfg.rate_hz) || cfg.rate_hz <= 0 ||
+		    !std::isfinite(cfg.command_timeout_s)) return false;
+		const double seconds = cfg.command_timeout_s == 0
+			? std::max(0.2, 10.0 / cfg.rate_hz) : cfg.command_timeout_s;
+		if (seconds * 1e9 >= static_cast<double>(UINT64_MAX)) return false;
+		timeout_ns_ = seconds < 0 ? 0 : static_cast<std::uint64_t>(std::ceil(seconds * 1e9));
+		return true;
+	}
+
+	bool expired(std::uint64_t now, std::uint64_t published) noexcept
+	{
+		if (!timeout_ns_ || now <= published || now - published < timeout_ns_) return false;
+		if (!missed_) ++stats_.deadline_misses;  // count once per sweep
+		missed_ = true;
+		return true;
+	}
+
 	void reset(std::uint64_t period) noexcept {
 		stats_ = {};
 		stats_.period_target_ns = period;
 		periods_ = unistackbot_common::RtStats(period);
 		waits_ = unistackbot_common::RtStats(0);
 		previous_tx_ = last_sequence_ = 0;
-		sent_ = live_ = changed_ = false;
+		missed_ = sent_ = live_ = changed_ = false;
 		channel_.writeSlot() = stats_;
 		channel_.publishSlot();
 	}
@@ -44,7 +75,7 @@ public:
 	void skip(std::uint64_t count) noexcept { stats_.skipped_cycles += count; }
 	void finish() noexcept {
 		if (live_ && !changed_) ++stats_.repeated_cmd_cycles;
-		sent_ = live_ = changed_ = false;
+		missed_ = sent_ = live_ = changed_ = false;
 		const auto p = periods_.snapshot(), w = waits_.snapshot();
 		stats_.period_min_ns = p.min_ns;
 		stats_.period_max_ns = p.max_ns;

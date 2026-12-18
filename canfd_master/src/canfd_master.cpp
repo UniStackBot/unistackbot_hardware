@@ -198,6 +198,7 @@ struct CanFdMaster::Impl
 	// ── 循环态 (总线线程唯一写者; start() 复位) ──
 	std::vector<NodeFeedback> fb;
 	std::vector<std::uint64_t> last_seen_cycle;
+	std::vector<unistackbot_protocol::NodeCommand> last_sent;
 	std::vector<std::uint64_t> last_rx_ns;
 	std::uint64_t cycle = 0;
 	std::uint64_t last_cmd_seq = 0;   // 读门控: seq 变化才全量 read (RT 纪律)
@@ -238,6 +239,7 @@ bool CanFdMaster::start(const MasterConfig &cfg)
 	{
 		return false;
 	}
+	if (!timing_.configure(cfg, timing_capabilities())) return false;
 	if (cfg.rate_hz <= 0.0 || cfg.nodes.empty() || cfg.endpoint.empty())
 	{
 		return false;
@@ -255,6 +257,7 @@ bool CanFdMaster::start(const MasterConfig &cfg)
 	impl_->fb.assign(n, NodeFeedback{});
 	impl_->last_seen_cycle.assign(n, kNeverSeen);
 	impl_->last_rx_ns.assign(n, 0);
+	impl_->last_sent.assign(n, {});
 	impl_->cmd.assign(n, NodeCommand{});
 	impl_->snap.assign(n, NodeSnapshot{});
 	impl_->intent.reset(new std::atomic<std::uint8_t>[n]);
@@ -626,6 +629,7 @@ void CanFdMaster::rxDrain(std::size_t cap)
 		}
 		impl_->fb[i] = impl_->rx_fb;
 		impl_->last_seen_cycle[i] = impl_->cycle;
+		++impl_->snap[i].sequence;
 		impl_->last_rx_ns[i] = static_cast<std::uint64_t>(clockNowNs());
 		telemetry_.rx_frames.fetch_add(1, std::memory_order_relaxed);
 	}
@@ -674,7 +678,13 @@ void CanFdMaster::txOne(std::size_t k)
 		}
 		else
 		{
-			impl_->slot_cmd = impl_->cmd[k];
+			if (timing_.expired(clockNowNs(), cmd_publish_ns_)) {
+				impl_->slot_cmd = impl_->last_sent[k];
+				if (impl_->slot_cmd.mode != NodeMode::kRun) impl_->slot_cmd = ns.idle_command();
+				impl_->slot_cmd.speed = impl_->slot_cmd.tau = 0.0;
+			} else {
+				impl_->slot_cmd = impl_->cmd[k];
+			}
 		}
 	}
 
@@ -712,6 +722,7 @@ void CanFdMaster::txOne(std::size_t k)
 		timing_.tx(clockNowNs(), impl_->last_cmd_seq, cmd_publish_ns_);
 		if (::write(impl_->sock, &cf, sizeof(cf)) == static_cast<ssize_t>(sizeof(cf)))
 		{
+			if (impl_->slot_cmd.mode != NodeMode::kClear) impl_->last_sent[k] = impl_->slot_cmd;
 			telemetry_.tx_frames.fetch_add(1, std::memory_order_relaxed);
 		}
 		else
@@ -729,6 +740,7 @@ void CanFdMaster::txOne(std::size_t k)
 		timing_.tx(clockNowNs(), impl_->last_cmd_seq, cmd_publish_ns_);
 		if (::write(impl_->sock, &fdf, sizeof(fdf)) == static_cast<ssize_t>(sizeof(fdf)))
 		{
+			if (impl_->slot_cmd.mode != NodeMode::kClear) impl_->last_sent[k] = impl_->slot_cmd;
 			telemetry_.tx_frames.fetch_add(1, std::memory_order_relaxed);
 		}
 		else

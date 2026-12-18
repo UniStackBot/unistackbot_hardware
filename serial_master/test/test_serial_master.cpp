@@ -182,6 +182,16 @@ void testPtyFreshness()
 	auto cfg = makeCfg();
 	cfg.endpoint = ptsname(fd);
 	cfg.nodes.resize(1);
+	{
+		using unistackbot_bus::TimingMode;
+		auto unsupported = cfg;
+		check(master.timing_capabilities().supports(TimingMode::kDetached), "detached capability");
+		for (auto mode : {TimingMode::kTimeGrid, TimingMode::kPhaseLock, TimingMode::kHardwarePaced}) {
+			unsupported.timing_mode = mode;
+			check(!master.start(unsupported), "reject unsupported timing before transport open");
+		}
+	}
+	cfg.command_timeout_s = .08;
 	check(master.start(cfg), "PTY start");
 	master.publish_cmd(CmdFrame(1));
 	StateFrame frame(1);
@@ -201,10 +211,38 @@ void testPtyFreshness()
 	};
 	const auto a = reply();
 	const auto b = reply();
+	check(a.sequence && b.sequence == a.sequence + 1 && !b.sample_stamp_ns &&
+		!b.sample_stamp_valid, "PTY sequence, no device clock");
 	check(a.valid && a.stamp_ns && b.valid && b.stamp_ns > a.stamp_ns, "PTY advancing RX");
 	const auto stale = sample(200);
 	check(!stale.valid && stale.state == NeutralState::kUnknown && stale.stamp_ns == b.stamp_ns &&
 		sample(25).stamp_ns == b.stamp_ns, "PTY stale, timestamp frozen");
+	check(stale.sequence == b.sequence, "PTY stale sequence frozen");
+	CmdFrame live(1);
+	live[0].mode = NodeMode::kRun;
+	live[0].speed = .25;
+	live[0].tau = 1.0;
+	auto wire = [&] {
+		std::uint32_t fields = 0;
+		bool received = false;
+		while (read(fd, cmd, sizeof cmd) == 20) {
+			fields = std::uint32_t(cmd[4]) | (std::uint32_t(cmd[5]) << 8) |
+				(std::uint32_t(cmd[6]) << 16) | (std::uint32_t(cmd[7]) << 24);
+			received = true;
+		}
+		check(received && ((cmd[2] >> 4) & 7) == 1, "PTY run frames");
+		return fields;
+	};
+	master.publish_cmd(live);
+	sample(30);
+	const auto active = wire();
+	check((active >> 16) && (active & 65535), "PTY live velocity/torque");
+	const auto misses = master.timing_stats().deadline_misses;
+	sample(110);
+	check(wire() == 0 && master.timing_stats().deadline_misses > misses, "PTY deadline zero velocity/torque");
+	master.publish_cmd(live);
+	sample(30);
+	check(wire() == active, "PTY fresh command resumes");
 	const auto stats = master.timing_stats();
 	check(stats.tx_cycles && stats.cmd_wait_count && stats.repeated_cmd_cycles, "PTY timing snapshot");
 	master.stop();

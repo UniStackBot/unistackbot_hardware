@@ -58,7 +58,7 @@ struct Responder
 		std::uint8_t bus4_word = 0;
 		int arm0_enable = 0;
 		int arm0_tar = 0;
-		int arm0_vel = 0;
+		int arm0_vel = 0, arm0_tor = 0;
 		int arm0_kp = 0;
 		int lift_enable = 0;
 		int lift_tar = 0;
@@ -104,6 +104,7 @@ struct Responder
 				snap.bus4_word = cmd.bus_chassis.ctrl_word;
 				snap.arm0_enable = cmd.bus[0].motor[0].enable;
 				snap.arm0_tar = cmd.bus[0].motor[0].tar_pos;
+				snap.arm0_tor = cmd.bus[0].motor[0].tar_tor;
 				snap.arm0_vel = cmd.bus[0].motor[0].tar_vel;
 				snap.arm0_kp = cmd.bus[0].motor[0].kp;
 				snap.lift_enable = cmd.bus_chassis.motor[8].enable;
@@ -199,6 +200,15 @@ int main()
 	inj.open();
 
 	UdpMaster master;
+	{
+		using unistackbot_bus::TimingMode;
+		auto unsupported = baseCfg();
+		check(master.timing_capabilities().supports(TimingMode::kDetached), "detached capability");
+		for (auto mode : {TimingMode::kTimeGrid, TimingMode::kPhaseLock, TimingMode::kHardwarePaced}) {
+			unsupported.timing_mode = mode;
+			check(!master.start(unsupported), "reject unsupported timing before transport open");
+		}
+	}
 	check(master.start(baseCfg()), "主站 start (V2 布局/模式字/分置状态机注入)");
 
 	printf("[1] 模式确认前不运动\n");
@@ -225,7 +235,23 @@ int main()
 	printf("[2] 使能意图 → 运动 (锚定→流接管) + bus4 门控\n");
 	{
 		master.enable(0);
-		msleep(120);
+		msleep(40);
+		NodeCommand live[2]{};
+		live[0] = {NodeMode::kRun, true, 1., .25, .4, 0, 0};
+		live[1] = {NodeMode::kRun, true, 0, 0., .3, 0, 0};
+		master.publish_cmd(live, 2);
+		msleep(60);
+		const auto active = resp.last();
+		check(active.arm0_vel && active.arm0_tor, "UDP live velocity/torque");
+		const auto misses = master.timing_stats().deadline_misses;
+		msleep(200);
+		const auto held = resp.last();
+		check(held.arm0_enable && held.arm0_tar == active.arm0_tar && !held.arm0_vel &&
+			!held.arm0_tor && master.timing_stats().deadline_misses > misses, "UDP deadline hold");
+		master.publish_cmd(live, 2);
+		msleep(40);
+		const auto resumed = resp.last();
+		check(resumed.arm0_vel == active.arm0_vel && resumed.arm0_tor == active.arm0_tor, "UDP resume");
 		auto s = resp.last();
 		check(s.arm0_enable == 1, "使能意图后 enable=1");
 		const int tar_expect = static_cast<int>(static_cast<short>(0.4 / 0.0004 * 2.0)) >> 1;
@@ -256,6 +282,8 @@ int main()
 	{
 		resp.mode.store(Responder::kWrongId);
 		msleep(60);
+		std::vector<unistackbot_bus::NodeSnapshot> before(2);
+		(void)master.take_state(before);
 		const std::uint64_t rx_mid = master.diag().rx_frames;
 		const std::uint64_t tx_mid = resp.frames.load();
 		msleep(300);
@@ -268,6 +296,8 @@ int main()
 		check(s.arm0_vel == 0, "冻结帧零速 (不重发非零速度旧目标, R3)");
 		std::vector<unistackbot_bus::NodeSnapshot> st(2);
 		(void)master.take_state(st);
+		check(before[0].sequence && before[0].sequence == st[0].sequence &&
+			!st[0].sample_stamp_valid && !st[0].sample_stamp_ns, "UDP frozen sequence, no synthetic sample");
 		check(st[0].state == Neutral::kUnknown && !st[0].valid, "失鲜快照: state=kUnknown + valid=false (信念撤销)");
 		check(st[0].fb.position > 0.3, "失鲜历史值保留供诊断 (不冒充当前观测)");
 	}
@@ -428,18 +458,19 @@ int main()
 		std::vector<unistackbot_bus::NodeSnapshot> st(2);
 		bool any = false;
 		bool monotonic = true;
-		std::uint64_t prev_stamp = 0;
+		std::uint64_t prev_stamp = 0, prev_sequence = 0;
 		for (int k = 0; k < 20; ++k)
 		{
 			msleep(30);   // @200Hz 每循环应有一份新发布
 			if (master.take_state(st))
 			{
 				any = true;
-				if (!(st[0].valid && st[0].stamp_ns >= prev_stamp))
+				if (!(st[0].valid && st[0].stamp_ns >= prev_stamp && st[0].sequence > prev_sequence))
 				{
 					monotonic = false;
 				}
 				prev_stamp = st[0].stamp_ns;
+				prev_sequence = st[0].sequence;
 			}
 		}
 		check(any && monotonic, "有新帧发布; valid + stamp 单调");

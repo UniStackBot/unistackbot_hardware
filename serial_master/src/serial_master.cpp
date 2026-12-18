@@ -82,6 +82,7 @@ struct SerialMaster::Impl
 		std::vector<std::unique_ptr<NodeSafety>> safety;   // 状态机住总线线程 (零锁;
 		                                                   // start 期经工厂自建, 循环期不换)
 		std::vector<std::uint64_t> last_seen_cycle;
+		std::vector<unistackbot_protocol::NodeCommand> last_sent;
 		std::vector<std::uint64_t> last_rx_ns;
 		std::uint64_t cycle = 0;
 		uint64_t last_cmd_seq = 0;      // 读门控: cmd_ch.seq() 变化才全量 read (RT 纪律,
@@ -135,6 +136,7 @@ bool SerialMaster::start(const MasterConfig &cfg)
 	{
 		return false;
 	}
+	if (!timing_.configure(cfg, timing_capabilities())) return false;
 	if (cfg.rate_hz <= 0.0 || cfg.nodes.empty())
 	{
 		return false;
@@ -159,6 +161,7 @@ bool SerialMaster::start(const MasterConfig &cfg)
 	impl_->cycle_.fb.assign(n, NodeFeedback{});
 	impl_->cycle_.last_seen_cycle.assign(n, 0);
 	impl_->cycle_.last_rx_ns.assign(n, 0);
+	impl_->cycle_.last_sent.assign(n, {});
 	impl_->work_.cmd.assign(n, unistackbot_protocol::NodeCommand{});
 	impl_->work_.snap.assign(n, NodeSnapshot{});
 	impl_->intent.reset(new std::atomic<std::uint8_t>[n]);   // 默认构造 = 零值
@@ -449,6 +452,8 @@ void SerialMaster::runSlot(std::size_t k)
 		const ssize_t written = impl_->io->write(impl_->work_.tx_frame, fn);
 		if (written == static_cast<ssize_t>(fn))
 		{
+			if (impl_->work_.slot_cmd.mode != unistackbot_protocol::NodeMode::kClear)
+				impl_->cycle_.last_sent[k] = impl_->work_.slot_cmd;
 			telemetry_.tx_frames.fetch_add(1, std::memory_order_relaxed);
 		}
 		else
@@ -521,7 +526,13 @@ void SerialMaster::resolveSlotCmd(std::size_t k)
 		impl_->work_.slot_cmd = ns.idle_command();
 		return;
 	}
-	impl_->work_.slot_cmd = impl_->work_.cmd[k];
+	if (timing_.expired(clockNowNs(), cmd_publish_ns_)) {
+		impl_->work_.slot_cmd = impl_->cycle_.last_sent[k];
+		if (impl_->work_.slot_cmd.mode != unistackbot_protocol::NodeMode::kRun) impl_->work_.slot_cmd = ns.idle_command();
+		impl_->work_.slot_cmd.speed = impl_->work_.slot_cmd.tau = 0.0;
+	} else {
+		impl_->work_.slot_cmd = impl_->work_.cmd[k];
+	}
 }
 
 void SerialMaster::drainAndDecode()
@@ -569,6 +580,7 @@ void SerialMaster::classifyFrame(const ExtractedFrame &frame)
 	}
 	impl_->cycle_.fb[i] = impl_->work_.rx_fb;
 	impl_->cycle_.last_seen_cycle[i] = impl_->cycle_.cycle;
+	++impl_->work_.snap[i].sequence;
 	impl_->cycle_.last_rx_ns[i] = static_cast<std::uint64_t>(clockNowNs());
 	telemetry_.rx_frames.fetch_add(1, std::memory_order_relaxed);
 }

@@ -157,7 +157,7 @@ Node document(const fs::path & path, std::set<fs::path> & seen) {
 
 RawBusSpec busSpec(const Node & b, const std::string & name) {
     keys(b, name, {"backend","endpoint","connection","protocol","statemachine","rate_hz","wait_ready_s",
-                   "baudrate","stale_cycles","feedback_timeout_s","board_ctrl_words","board_layout_file",
+                   "timing_mode","command_timeout_s","baudrate","stale_cycles","feedback_timeout_s","board_ctrl_words","board_layout_file",
                    "export_bus_state","scheduling"});
     RawBusSpec raw;
     auto & p = raw.bus_params;
@@ -187,6 +187,9 @@ RawBusSpec busSpec(const Node & b, const std::string & name) {
     p["export_bus_state"] = boolean(b, "export_bus_state", false) ? "true" : "false";
     p["allow_legacy_motion_params"] = "true";
     if (b["baudrate"]) p["baudrate"] = integer(b["baudrate"], "baudrate", 1, INT32_MAX);
+    if (b["command_timeout_s"]) p["command_timeout_s"] = positive(b["command_timeout_s"], "command_timeout_s");
+    if (b["timing_mode"]) p["timing_mode"] = choice(b["timing_mode"], "timing_mode",
+        {"detached", "time_grid", "phase_lock", "hardware_paced"});
     if (b["stale_cycles"]) p["stale_cycles"] = integer(b["stale_cycles"], "stale_cycles", 1, INT64_MAX);
     if (b["feedback_timeout_s"]) p["board_feedback_timeout_s"] = positive(b["feedback_timeout_s"], "feedback_timeout_s");
     if (b["board_layout_file"]) p["board_layout_file"] = text(b["board_layout_file"], "board_layout_file");

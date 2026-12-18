@@ -95,6 +95,7 @@ bool UdpMaster::start(const MasterConfig &cfg)
 	{
 		return false;
 	}
+	if (!timing_.configure(cfg, timing_capabilities())) return false;
 	if (!(cfg.rate_hz > 0.0) || cfg.endpoint.empty() || cfg.nodes.empty())
 	{
 		return false;
@@ -381,6 +382,7 @@ void UdpMaster::pumpMain()
 				snap_[i].fb = fb_buf_[i];
 				snap_[i].state = safety_[i]->state();
 				snap_[i].valid = true;        // R2: 合格新反馈 → 有效
+				++snap_[i].sequence;
 				snap_[i].stamp_ns = now;      // R2: 数据接收时刻 (单调)
 				const NeutralState st = snap_[i].state;
 				if (!any)
@@ -491,6 +493,7 @@ void UdpMaster::pumpMain()
 		}
 		const bool cmd_live = last_cmd_seq_ != invalidated_cmd_seq_ &&
 			cmd_ch_.frameKind(last_cmd_seq_) == decltype(cmd_ch_)::FrameKind::kLive;
+		const bool expired = cmd_live && timing_.expired(nowNs(), cmd_publish_ns_);
 
 		for (std::size_t i = 0; i < n_; ++i)
 		{
@@ -520,12 +523,12 @@ void UdpMaster::pumpMain()
 			{
 				eff = idle_[i];   // 总线模式未确认: 不开放运动使能 (§12.1-5)
 			}
-			else if (!fb_fresh)
+			else if (expired || !fb_fresh)
 			{
 				// 通信失效: 冻结最后锚定 (保持 pos + **零速**——不重发非零速度旧目标,
 				// R3; enable/增益保留 = 位置保持, 板看门狗由帧节拍维持)
 				eff = eff_[i];
-				eff.speed = 0.0;
+				eff.speed = eff.tau = 0.0;
 			}
 			else if (ns.enable_requested())
 			{
@@ -547,7 +550,7 @@ void UdpMaster::pumpMain()
 				else
 				{
 					eff = eff_[i];   // 未授权/非有限值: 冻结
-					eff.speed = 0.0;
+					eff.speed = eff.tau = 0.0;
 				}
 			}
 			// 增益单一来源 = 槽位配置 (§11.1 产品配置; 使能/正常流同源注入)

@@ -76,6 +76,9 @@ public:
 	[[nodiscard]] double q() const { return q_; }
 	[[nodiscard]] std::uint64_t cmd_count() const { return cmd_count_; }
 
+	// Two MIT 12-bit fields captured from the same wire frame.
+	std::atomic<unsigned> velocity_torque{0};
+
 private:
 	void loop()
 	{
@@ -106,6 +109,9 @@ private:
 			// 物理推进: MIT PD 一阶 (τ = τ_ff + kp(q_des−q) + kd(dq_des−dq); 惯量 1.0)
 			if (cmd.mode == NodeMode::kRun && enabled_)
 			{
+				const unsigned velocity = (cf.data[2] << 4) | (cf.data[3] >> 4);
+				const unsigned torque = ((cf.data[6] & 15u) << 8) | cf.data[7];
+				velocity_torque.store((velocity << 12) | torque);
 				const double q = q_.load();
 				const double dq = dq_.load();
 				const double tau = cmd.tau + cmd.kp * (cmd.position - q) + cmd.kd * (cmd.speed - dq);
