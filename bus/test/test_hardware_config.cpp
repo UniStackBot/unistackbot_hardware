@@ -65,7 +65,7 @@ parts:
     joint_order: [b, a]
     joints:
       a: {address: {slot_bus: 0, slot_motor: 1}}
-      b: {address: {slot_bus: 0, slot_motor: 0}, gains: {kp: 42}, limits: {max_velocity: 2}}
+      b: {address: {slot_bus: 0, slot_motor: 0}, gains: {kp: 42}, limits: {max_velocity: 2, max_kp: 42, max_kd: 8}}
 )";
     const std::string base = "schema: unistackbot.hardware/2\nextends: base.yaml\n";
     std::ofstream("combined.yaml") << base << "limits: {b: {max_velocity: 1}}\n";
@@ -73,6 +73,7 @@ parts:
     const auto & raw = doc.buses.front().raw;
     assert(raw.endpoint == "127.0.0.1:39001:39002" && raw.joints[0].name == "b");
     const auto & params = raw.joints[0].params;
+    assert(params.at("max_kp") == "42" && params.at("max_kd") == "8");
     assert(params.at("kp") == "42" && params.at("kd") == "2" && params.at("motion") == "false");
     assert(params.at("max_velocity") == "1" && raw.joints[1].params.at("kp") == "12");
     ResolvedBusTopology out;
@@ -85,7 +86,7 @@ parts:
     for (const auto patch : {
         "buses: {board: {command_timeout_s: 0}}", "buses: {board: {timing_mode: magic}}",
         "adrc: 1", "buses: {board: {endpoint: bad}}", "buses: {board: {connection: {bind_ip: bad}}}",
-        "gain_sets: {pair: {kp: [1]}}", "parts: {other: {bus: board, joints: {a: {}}}}",
+        "limits: {b: {max_kp: 41}}", "limits: {b: {max_kd: 5}}", "gain_sets: {pair: {kp: [1]}}", "parts: {other: {bus: board, joints: {a: {}}}}",
         "parts: {arm: {joints: {a: {motion: true}}}}", "parts: {arm: {joints: {a: {address: {id: 256}}}}}",
         "parts: {arm: {enabled: 'false'}}", "buses: {board: {rate_hz: .nan}}",
         "parts: {arm: {joint_order: [b, b]}}", "buses: {board: {board_ctrl_words: [1, 2, 3, 256]}}",

@@ -6,6 +6,7 @@
 #include <type_traits>
 #include <cstdint>
 #include <string>
+#include <cmath>
 #include <vector>
 #include <unordered_map>
 
@@ -61,6 +62,17 @@ struct NodeSpec
 	std::uint32_t can_recv_id = 0;   // 反馈帧 CAN ID (电机侧配置的 master_id, 部署事实)
 	std::string name;
 	std::unordered_map<std::string, std::string> params;
+	double default_kp = 0, default_kd = 0;
+	double max_kp = -1, max_kd = -1;
+	bool dynamic_gains = false;
+
+	bool acceptsGains(double kp, double kd) const noexcept {
+		return std::isfinite(kp) && kp >= 0 && (max_kp == -1 || kp <= max_kp) &&
+			std::isfinite(kd) && kd >= 0 && (max_kd == -1 || kd <= max_kd);
+	}
+	bool validGains() const noexcept {
+		return std::isfinite(max_kp) && std::isfinite(max_kd) && acceptsGains(default_kp, default_kd);
+	}
 };
 
 struct RawSensorSpec

@@ -66,6 +66,26 @@ bool number(const std::unordered_map<std::string, std::string> & params,
 }
 }  // namespace
 
+bool parseNodeGains(const RawJointSpec & joint, NodeSpec & node, std::string & error)
+{
+	const auto & p = joint.params;
+	double slot_kp = node.default_kp, slot_kd = node.default_kd;
+	if (!number(p, "slot_pcl_kp", slot_kp, error) || !number(p, "slot_pcl_kd", slot_kd, error) ||
+		!number(p, "max_kp", node.max_kp, error) || !number(p, "max_kd", node.max_kd, error)) return false;
+	node.default_kp = slot_kp;
+	node.default_kd = slot_kd;
+	if (!number(p, "kp", node.default_kp, error) || !number(p, "kd", node.default_kd, error)) return false;
+	const auto flag = p.find("dynamic_gains");
+	if ((flag != p.end() && flag->second != "true" && flag->second != "false") ||
+		(p.count("max_kp") && node.max_kp < 0) || (p.count("max_kd") && node.max_kd < 0) ||
+		!node.validGains() || !node.acceptsGains(slot_kp, slot_kd)) {
+		error = "invalid gain or gain limit: " + joint.name;
+		return false;
+	}
+	node.dynamic_gains = flag != p.end() && flag->second == "true";
+	return true;
+}
+
 bool registerBusConfigurator(const std::string & name, BusConfigurator fn)
 {
 	return fn && !name.empty() && configurators().emplace(name, fn).second;
@@ -125,6 +145,7 @@ bool defaultConfigureBus(const RawBusSpec & raw, ResolvedBusTopology & out, std:
 		NodeSpec node;
 		node.name = joint.name;
 		node.params = joint.params;
+		if (!parseNodeGains(joint, node, error)) return false;
 		if (node.name.empty() || !names.insert(node.name).second ||
 			(cfg.nodes.size() > UINT8_MAX && !node.params.count("node_id"))) {
 			error = "invalid name or missing node_id: " + node.name;

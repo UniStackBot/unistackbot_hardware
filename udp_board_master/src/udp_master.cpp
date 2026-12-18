@@ -140,6 +140,10 @@ bool UdpMaster::start(const MasterConfig &cfg)
 	// 不入 per-node 协议工厂——节点表 protocol 字段在本段只作一致性校验)
 	for (std::size_t i = 0; i < cfg.nodes.size(); ++i)
 	{
+		const auto & spec = cfg.nodes[i];
+		const auto & slot = cfg.board_layout.slots[i];
+		if (!spec.validGains() || !spec.acceptsGains(slot.pcl_kp, slot.pcl_kd) ||
+			(spec.dynamic_gains && (spec.default_kp > 1023.5 || spec.default_kd > 51.15))) return false;
 		const std::string &proto = cfg.nodes[i].protocol.empty() ? cfg.protocol : cfg.nodes[i].protocol;
 		if (proto != "udp_board")
 		{
@@ -157,6 +161,7 @@ bool UdpMaster::start(const MasterConfig &cfg)
 	}
 	n_ = cfg.nodes.size();
 	layout_ = cfg.board_layout;
+	nodes_ = cfg.nodes;
 	period_ = std::chrono::nanoseconds(static_cast<std::int64_t>(1e9 / cfg.rate_hz));
 	fb_timeout_ns_ = cfg.board_feedback_timeout_s > 0.0
 		? static_cast<std::uint64_t>(cfg.board_feedback_timeout_s * 1e9)
@@ -498,6 +503,8 @@ void UdpMaster::pumpMain()
 		for (std::size_t i = 0; i < n_; ++i)
 		{
 			const auto & ns = *safety_[i];
+			const auto & spec = nodes_[i];
+			bool apply_dynamic = false;
 			NodeCommand eff{};
 			if (reset_beats_left_ > 0)
 			{
@@ -543,8 +550,12 @@ void UdpMaster::pumpMain()
 					: ns.state() == NeutralState::kEnabled;
 				const bool finite = std::isfinite(cmd_rx_[i].position) && std::isfinite(cmd_rx_[i].speed) &&
 					std::isfinite(cmd_rx_[i].kp) && std::isfinite(cmd_rx_[i].kd) && std::isfinite(cmd_rx_[i].tau);
-				if (authorized && finite)
+				const bool gains_ok = !spec.dynamic_gains ||
+					(spec.acceptsGains(cmd_rx_[i].kp, cmd_rx_[i].kd) &&
+					 cmd_rx_[i].kp <= 1023.5 && cmd_rx_[i].kd <= 51.15);
+				if (authorized && finite && gains_ok)
 				{
+					apply_dynamic = spec.dynamic_gains;
 					eff = cmd_rx_[i];   // 正常命令流
 				}
 				else
@@ -553,9 +564,11 @@ void UdpMaster::pumpMain()
 					eff.speed = eff.tau = 0.0;
 				}
 			}
-			// 增益单一来源 = 槽位配置 (§11.1 产品配置; 使能/正常流同源注入)
-			eff.kp = layout_.slots[i].pcl_kp;
-			eff.kd = layout_.slots[i].pcl_kd;
+			// Only authorized live frames may override the configured safe gains.
+			if (!apply_dynamic) {
+				eff.kp = spec.dynamic_gains ? spec.default_kp : layout_.slots[i].pcl_kp;
+				eff.kd = spec.dynamic_gains ? spec.default_kd : layout_.slots[i].pcl_kd;
+			}
 			eff_[i] = eff;
 		}
 		// 每总线模式字 (帧面): 复位拍全 Reset; PCL 0x72 未确认总线=查询形态 0x00

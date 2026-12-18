@@ -31,6 +31,7 @@ bool registerBusConfigurator(const std::string & name, BusConfigurator fn);
 [[nodiscard]] bool defaultConfigureBus(
   const RawBusSpec & raw, ResolvedBusTopology & out, std::string & error);
 
+[[nodiscard]] bool parseNodeGains(const RawJointSpec & joint, NodeSpec & node, std::string & error);
 [[nodiscard]] bool parseDisabledPolicy(const RawJointSpec & joint,
 	DisabledHoldPolicy & policy, std::string & error);
 

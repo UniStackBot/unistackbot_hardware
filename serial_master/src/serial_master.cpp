@@ -128,6 +128,7 @@ const NodeSafety &SerialMaster::node_safety(std::size_t index) const
 
 bool SerialMaster::start(const MasterConfig &cfg)
 {
+	for (const auto & node : cfg.nodes) if (!node.validGains()) return false;
 	// D1-R2: 重启复位新增观测面 (缓存聚合回 kUnknown / 已消费序号清零——
 	// 上一轮的快照身份不得泄漏进新一轮)
 	impl_->worst_state_cache.store(0, std::memory_order_relaxed);   // kUnknown
@@ -526,10 +527,18 @@ void SerialMaster::resolveSlotCmd(std::size_t k)
 		impl_->work_.slot_cmd = ns.idle_command();
 		return;
 	}
-	if (timing_.expired(clockNowNs(), cmd_publish_ns_)) {
+	const auto & node = impl_->cfg.nodes[k];
+	const auto & candidate = impl_->work_.cmd[k];
+	const bool invalid = !node.acceptsGains(candidate.kp, candidate.kd);
+	if (invalid) telemetry_.tx_failed.fetch_add(1, std::memory_order_relaxed);
+	if (timing_.expired(clockNowNs(), cmd_publish_ns_) || invalid) {
 		impl_->work_.slot_cmd = impl_->cycle_.last_sent[k];
 		if (impl_->work_.slot_cmd.mode != unistackbot_protocol::NodeMode::kRun) impl_->work_.slot_cmd = ns.idle_command();
 		impl_->work_.slot_cmd.speed = impl_->work_.slot_cmd.tau = 0.0;
+		if (invalid || node.dynamic_gains) {
+			impl_->work_.slot_cmd.kp = node.default_kp;
+			impl_->work_.slot_cmd.kd = node.default_kd;
+		}
 	} else {
 		impl_->work_.slot_cmd = impl_->work_.cmd[k];
 	}

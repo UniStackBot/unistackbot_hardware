@@ -191,6 +191,14 @@ void testPtyFreshness()
 			check(!master.start(unsupported), "reject unsupported timing before transport open");
 		}
 	}
+	auto & node = cfg.nodes[0];
+	node.dynamic_gains = true;
+	node.default_kp = 10;
+	node.default_kd = 3;
+	node.max_kp = 9;
+	node.max_kd = 5;
+	check(!master.start(cfg), "PTY default > max");
+	node.max_kp = 15;
 	cfg.command_timeout_s = .08;
 	check(master.start(cfg), "PTY start");
 	master.publish_cmd(CmdFrame(1));
@@ -220,6 +228,10 @@ void testPtyFreshness()
 	check(stale.sequence == b.sequence, "PTY stale sequence frozen");
 	CmdFrame live(1);
 	live[0].mode = NodeMode::kRun;
+	live[0].kp = 6;
+	live[0].kd = 1;
+	auto gains = [&] { return unsigned(cmd[12]) | (unsigned(cmd[13]) << 8) |
+		(unsigned(cmd[14]) << 16) | (unsigned(cmd[15]) << 24); };
 	live[0].speed = .25;
 	live[0].tau = 1.0;
 	auto wire = [&] {
@@ -236,13 +248,24 @@ void testPtyFreshness()
 	master.publish_cmd(live);
 	sample(30);
 	const auto active = wire();
+	const auto active_gain = gains();
 	check((active >> 16) && (active & 65535), "PTY live velocity/torque");
 	const auto misses = master.timing_stats().deadline_misses;
 	sample(110);
 	check(wire() == 0 && master.timing_stats().deadline_misses > misses, "PTY deadline zero velocity/torque");
+	const auto safe_gain = gains();
+	check((active_gain & 65535) && (active_gain >> 16) &&
+		(active_gain & 65535) < (safe_gain & 65535) && (active_gain >> 16) < (safe_gain >> 16), "PTY gain codes");
+	for (double x : {-1.,6.}) {
+		live[0].kd = x;
+		master.publish_cmd(live);
+		sample(30);
+		check(wire()==0 && gains()==safe_gain, "PTY invalid gain hold");
+	}
+	live[0].kd = 1;
 	master.publish_cmd(live);
 	sample(30);
-	check(wire() == active, "PTY fresh command resumes");
+	check(wire() == active && gains()==active_gain, "PTY fresh command resumes");
 	const auto stats = master.timing_stats();
 	check(stats.tx_cycles && stats.cmd_wait_count && stats.repeated_cmd_cycles, "PTY timing snapshot");
 	master.stop();

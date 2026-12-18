@@ -230,6 +230,8 @@ bool configureUdpBoard(const unistackbot_bus::RawBusSpec & raw,
 		node.name = physical.name;
 		node.id = static_cast<std::uint8_t>(cfg.nodes.size());
 		node.statemachine = physical.slot.statemachine;
+		node.default_kp = slot.pcl_kp;
+		node.default_kd = slot.pcl_kd;
 		cfg.nodes.push_back(std::move(node));
 		cfg.board_layout.slots.push_back(slot);
 		result.physical_names.push_back(physical.name);
@@ -245,6 +247,7 @@ bool configureUdpBoard(const unistackbot_bus::RawBusSpec & raw,
 		}
 		const auto p = it->second;
 		if (!slotParamsMatch(joint.params, cfg.board_layout.slots[p], error) ||
+			!parseNodeGains(joint, cfg.nodes[p], error) ||
 			!parseDisabledPolicy(joint, result.disabled_policy[p], error)) return false;
 		cfg.nodes[p].params = joint.params;
 		result.logical_to_physical.push_back(p);

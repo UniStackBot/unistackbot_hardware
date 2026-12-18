@@ -232,6 +232,7 @@ const NodeSafety &CanFdMaster::node_safety(std::size_t index) const
 
 bool CanFdMaster::start(const MasterConfig &cfg)
 {
+	for (const auto & node : cfg.nodes) if (!node.validGains()) return false;
 	// D1-R2: 重启复位新增观测面
 	impl_->worst_state_cache.store(0, std::memory_order_relaxed);
 	impl_->state_last_seq = 0;
@@ -678,10 +679,18 @@ void CanFdMaster::txOne(std::size_t k)
 		}
 		else
 		{
-			if (timing_.expired(clockNowNs(), cmd_publish_ns_)) {
+			const auto & node = impl_->cfg.nodes[k];
+			const auto & candidate = impl_->cmd[k];
+			const bool invalid = !node.acceptsGains(candidate.kp, candidate.kd);
+			if (invalid) telemetry_.tx_failed.fetch_add(1, std::memory_order_relaxed);
+			if (timing_.expired(clockNowNs(), cmd_publish_ns_) || invalid) {
 				impl_->slot_cmd = impl_->last_sent[k];
 				if (impl_->slot_cmd.mode != NodeMode::kRun) impl_->slot_cmd = ns.idle_command();
 				impl_->slot_cmd.speed = impl_->slot_cmd.tau = 0.0;
+				if (invalid || node.dynamic_gains) {
+					impl_->slot_cmd.kp = node.default_kp;
+					impl_->slot_cmd.kd = node.default_kd;
+				}
 			} else {
 				impl_->slot_cmd = impl_->cmd[k];
 			}

@@ -59,7 +59,7 @@ struct Responder
 		int arm0_enable = 0;
 		int arm0_tar = 0;
 		int arm0_vel = 0, arm0_tor = 0;
-		int arm0_kp = 0;
+		int arm0_kp = 0, arm0_kd = 0;
 		int lift_enable = 0;
 		int lift_tar = 0;
 	};
@@ -106,6 +106,7 @@ struct Responder
 				snap.arm0_tar = cmd.bus[0].motor[0].tar_pos;
 				snap.arm0_tor = cmd.bus[0].motor[0].tar_tor;
 				snap.arm0_vel = cmd.bus[0].motor[0].tar_vel;
+				snap.arm0_kd = cmd.bus[0].motor[0].kd_ki;
 				snap.arm0_kp = cmd.bus[0].motor[0].kp;
 				snap.lift_enable = cmd.bus_chassis.motor[8].enable;
 				snap.lift_tar = cmd.bus_chassis.motor[8].tar_pos;
@@ -513,6 +514,50 @@ int main()
 	}
 
 	master.stop();
+	{
+		UdpMaster dynamic;
+		auto cfg = baseCfg();
+		auto & node = cfg.nodes[0];
+		node.dynamic_gains = true;
+		node.default_kp = 60;
+		node.default_kd = 3;
+		node.max_kp = 59;
+		node.max_kd = 5;
+		check(!dynamic.start(cfg), "UDP default > max");
+		node.max_kp = 80;
+		check(dynamic.start(cfg), "UDP dynamic start");
+		msleep(120);
+		dynamic.enable(0);
+		msleep(60);
+		NodeCommand live[2]{};
+		live[0] = {NodeMode::kRun,true,1.,.25,.4,0,0};
+		auto publish = [&](double kp, double kd) {
+			live[0].kp = kp;
+			live[0].kd = kd;
+			dynamic.publish_cmd(live,2);
+			msleep(50);
+			return resp.last();
+		};
+		auto safe = [&] {
+			const auto s = resp.last();
+			return s.arm0_kp==120 && s.arm0_kd==60 && !s.arm0_vel && !s.arm0_tor;
+		};
+		auto s = publish(20,1);
+		check(s.arm0_kp==40 && s.arm0_kd==20 && s.arm0_vel, "UDP dynamic gains");
+		publish(81,1);
+		check(safe(), "UDP excessive kp");
+		publish(2,-1);
+		check(safe(), "UDP negative kd");
+		s = publish(30,2);
+		check(s.arm0_kp==60 && s.arm0_kd==40, "UDP dynamic resume");
+		msleep(220);
+		check(safe(), "UDP deadline gains");
+		publish(5,1);
+		dynamic.quick_stop();
+		msleep(60);
+		check(safe(), "UDP quick stop gains");
+		dynamic.stop();
+	}
 	resp.run.store(false);
 	rt.join();
 

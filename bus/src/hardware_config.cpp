@@ -212,18 +212,19 @@ RawBusSpec busSpec(const Node & b, const std::string & name) {
 }
 
 void limits(const Node & n) {
-    keys(n, "limits", {"min","max","max_velocity","max_effort","max_step_delta","allow_exceed_urdf"});
+    keys(n, "limits", {"min","max","max_velocity","max_effort","max_step_delta","max_kp","max_kd","allow_exceed_urdf"});
     boolean(n, "allow_exceed_urdf", false);
     for (const auto k : {"min","max"}) if (n[k]) number(n[k], k);
     if (n["min"] && n["max"]) require(number(n["min"], "min") < number(n["max"], "max"), "min >= max");
     for (const auto k : {"max_velocity","max_step_delta"}) if (n[k]) positive(n[k], k);
+    for (auto k : {"max_kp","max_kd"}) if (n[k]) number(n[k], k, 0);
     if (n["max_effort"]) number(n["max_effort"], "max_effort", 0);
 }
 
 void gain(Params & p, const std::string & key, const Node & value) {
     const bool slot = key.rfind("pcl_", 0) == 0;
     const double v = number(value, key);
-    require(!slot || v >= 0, key + ": negative PCL gain");
+    require(v >= 0, key + ": negative gain");
     p[slot ? "slot_" + key : key] = decimal(v);
 }
 
@@ -336,6 +337,14 @@ HardwareConfigDocument compile(const Node & doc) {
             limits(local);
             const auto effective = global[name] ? merge(local, global[name]) : local;
             limits(effective);
+            for (std::string key : {"kp","kd"}) {
+                const auto bound = "max_" + key;
+                if (!effective[bound]) continue;
+                const double cap = number(effective[bound], bound, 0);
+                p[bound] = decimal(cap);
+                for (const auto & k : {key, "slot_pcl_" + key})
+                    require(!p.count(k) || std::stod(p.at(k)) <= cap, name + ": gain exceeds " + bound);
+            }
             if (effective["max_velocity"]) p["max_velocity"] = positive(effective["max_velocity"], "max_velocity");
             result.buses[index.at(bus)].raw.joints.push_back(std::move(joint));
         }

@@ -112,6 +112,7 @@ private:
 	std::size_t n_{0};
 	std::vector<std::unique_ptr<unistackbot_statemachine::NodeSafety>> safety_;
 	unistackbot_protocol::BoardLayout layout_;
+	std::vector<unistackbot_bus::NodeSpec> nodes_;
 	std::chrono::nanoseconds period_{0};
 	std::uint64_t fb_timeout_ns_{500000000};   // 反馈新鲜度上限 (cfg 覆写)
 	int pump_prio_{85};

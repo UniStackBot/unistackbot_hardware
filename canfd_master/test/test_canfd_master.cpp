@@ -128,6 +128,14 @@ int main(int argc, char ** argv)
 			check(!m.start(unsupported), "reject unsupported timing before transport open");
 		}
 	}
+	auto & node = cfg.nodes[0];
+	node.dynamic_gains = true;
+	node.default_kp = 10;
+	node.default_kd = 3;
+	node.max_kp = 9;
+	node.max_kd = 5;
+	check(!m.start(cfg), "CAN default > max");
+	node.max_kp = 15;
 	check(m.start(cfg), "start 成功");
 	check(m.running(), "running 置位");
 	spin(30);
@@ -175,10 +183,21 @@ int main(int argc, char ** argv)
 		cmds[0].tau = 0.5;
 		m.publish_cmd(cmds);
 		spin(50);
+		const auto live_gain = motor1.gains.load();
 		const auto live_bits = motor1.velocity_torque.load();
 		// MIT codec truncates the midpoint of [0,4095] to 2047.
 		check((live_bits >> 12) > 2047 && (live_bits & 4095) > 2047, "CAN live velocity/torque");
 		spin(220);
+		const auto safe_gain = motor1.gains.load();
+		check((live_gain >> 12) == 51 && (live_gain & 4095) == 4095 &&
+			(safe_gain >> 12) == 81 && (safe_gain & 4095) == 2457, "CAN dynamic and deadline gains");
+		for (double x : {-1.,16.}) {
+			cmds[0].kp = x;
+			m.publish_cmd(cmds);
+			spin(30);
+			check(motor1.gains == safe_gain && motor1.velocity_torque == 0x7ff7ffu, "CAN invalid gain hold");
+		}
+		cmds[0].kp = 6.25;
 		check(motor1.velocity_torque == 0x7ff7ffu && m.timing_stats().deadline_misses,
 			"CAN deadline: zero velocity/torque wire codes");
 		m.publish_cmd(cmds);

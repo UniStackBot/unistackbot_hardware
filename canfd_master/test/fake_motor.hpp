@@ -77,6 +77,7 @@ public:
 	[[nodiscard]] std::uint64_t cmd_count() const { return cmd_count_; }
 
 	// Two MIT 12-bit fields captured from the same wire frame.
+	std::atomic<unsigned> gains{0};
 	std::atomic<unsigned> velocity_torque{0};
 
 private:
@@ -111,6 +112,7 @@ private:
 			{
 				const unsigned velocity = (cf.data[2] << 4) | (cf.data[3] >> 4);
 				const unsigned torque = ((cf.data[6] & 15u) << 8) | cf.data[7];
+				gains.store(((cf.data[3] & 15u) << 20) | (cf.data[4] << 12) | (cf.data[5] << 4) | (cf.data[6] >> 4));
 				velocity_torque.store((velocity << 12) | torque);
 				const double q = q_.load();
 				const double dq = dq_.load();
