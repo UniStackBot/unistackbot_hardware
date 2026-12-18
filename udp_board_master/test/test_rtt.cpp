@@ -28,6 +28,7 @@ int main()
 	constexpr uint16_t kClientPort = 21090; // 主机侧
 
 	std::atomic<bool> run{true};
+	std::atomic<int> board_ready{0}; // 0=初始化中, 1=bind 就绪, -1=bind 失败
 	std::thread board_thread(
 		[&]
 		{
@@ -39,10 +40,13 @@ int main()
 			if (bind(s, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) < 0)
 			{
 				std::fprintf(stderr, "test_rtt: 板线程 bind %u 失败 (残留进程占口?)\n", kBoardPort);
+				board_ready.store(-1, std::memory_order_release);
+				close(s);
 				return;
 			}
 			FakeBoard board;
 			uint8_t rxBuf[kControlFrameSize];
+			board_ready.store(1, std::memory_order_release);
 			while (run.load())
 			{
 				sockaddr_in from{};
@@ -74,11 +78,27 @@ int main()
 	if (bind(c, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) < 0)
 	{
 		std::fprintf(stderr, "test_rtt: 客户端 bind %u 失败\n", kClientPort);
+		close(c);
+		run.store(false);
+		board_thread.join();
 		return 1;
 	}
 	// 防挂起: 回包丢失跳帧而非阻塞 (测试卫生——测试不得无限等待)
 	timeval tv{0, 200000};
 	setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+	// 第 0 帧竞态修复: 等板线程 bind 就绪再发包 (100us 短休眠轮询, 上限 1 秒)
+	for (int waited = 0; board_ready.load(std::memory_order_acquire) == 0 && waited < 10000; ++waited)
+	{
+		std::this_thread::sleep_for(std::chrono::microseconds(100));
+	}
+	if (board_ready.load(std::memory_order_acquire) != 1)
+	{
+		std::fprintf(stderr, "test_rtt: 板线程未就绪 (ready=%d)\n", board_ready.load(std::memory_order_acquire));
+		close(c);
+		run.store(false);
+		board_thread.join();
+		return 1;
+	}
 	sockaddr_in board_addr{};
 	board_addr.sin_family = AF_INET;
 	board_addr.sin_addr.s_addr = inet_addr("127.0.0.1");
@@ -111,6 +131,12 @@ int main()
 	board_thread.join();
 	close(c);
 
+	// 空样本越界保护: 全丢帧时绝不对空 vector 取 us[0]/us.back()
+	if (us.empty())
+	{
+		std::printf("udp_board RTT: 0/%d frames ok\n", kFrames);
+		return 1;
+	}
 	std::sort(us.begin(), us.end());
 	std::printf("udp_board RTT: %zu/%d frames ok, p50=%.0fus p99=%.0fus max=%.0fus\n", us.size(), kFrames, us[us.size() / 2], us[us.size() * 99 / 100], us.back());
 	// 门槛 99.5%: 本机回环偶发丢帧 (调度抖动) 不判死; 实际计数如实打印
