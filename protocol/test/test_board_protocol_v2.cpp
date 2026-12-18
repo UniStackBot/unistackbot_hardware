@@ -28,7 +28,10 @@ static int fails = 0;
 static void check(bool ok, const char * what)
 {
 	printf("  [%s] %s\n", ok ? "PASS" : "FAIL", what);
-	if (!ok) { ++fails; }
+	if (!ok)
+	{
+		++fails;
+	}
 }
 static bool near1(double a, double b, double tol = 1e-9)
 {
@@ -40,8 +43,14 @@ static BoardLayout demoLayout()
 {
 	BoardLayout lay;
 	lay.slots.resize(24 + 10, SlotConv{});
-	for (int i = 0; i < 7; ++i) { lay.slots[i] = {SlotKind::kArmHead, (i == 1 || i == 3) ? -1.0 : 1.0, 1.0, 60.0, 3.0, 0, static_cast<uint8_t>(i)}; }
-	for (int i = 0; i < 7; ++i) { lay.slots[7 + i] = {SlotKind::kArmHead, (i == 2 || i == 5) ? -1.0 : 1.0, 1.0, 60.0, 3.0, 1, static_cast<uint8_t>(i)}; }
+	for (int i = 0; i < 7; ++i)
+	{
+		lay.slots[i] = {SlotKind::kArmHead, (i == 1 || i == 3) ? -1.0 : 1.0, 1.0, 60.0, 3.0, 0, static_cast<uint8_t>(i)};
+	}
+	for (int i = 0; i < 7; ++i)
+	{
+		lay.slots[7 + i] = {SlotKind::kArmHead, (i == 2 || i == 5) ? -1.0 : 1.0, 1.0, 60.0, 3.0, 1, static_cast<uint8_t>(i)};
+	}
 	lay.slots[14] = {SlotKind::kLift, 1.0, 1.0, 0.0, 0.0, 3, 8};
 	return lay;
 }
@@ -51,7 +60,8 @@ int main()
 	printf("[1] TX 公式族 (源码 :396-410)\n");
 	{
 		SlotConv arm{SlotKind::kArmHead, 1.0, 1.0, 0, 0, 0, 0};
-		std::int16_t rp = 0, rv = 0;
+		std::int16_t rp = 0;
+		std::int16_t rv = 0;
 		check(slotEncodeCommand(arm, 0.0, 0.0, rp, rv) && rp == 0 && rv == 0, "零位 → raw 0");
 		check(slotEncodeCommand(arm, 1.0, 0.0, rp, rv) && rp == 2500, "kArmHead pos 1.0 rad → raw 2500 (1/0.0004)");
 		check(slotEncodeCommand(arm, 0.5, 0.0, rp, rv) && rp == 1250, "kArmHead pos 0.5 → raw 1250 (0.5/0.0004=1250, IEEE 精确)");
@@ -77,7 +87,9 @@ int main()
 
 	printf("[2] RX 公式族 (源码 :484-505; 底盘零真板证据→按提交源码, 待现场)\n");
 	{
-		double p = 0, v = 0, t = 0;
+		double p = 0;
+		double v = 0;
+		double t = 0;
 		SlotConv arm{SlotKind::kArmHead, 1.0, 1.0, 0, 0, 0, 0};
 		check(slotDecodeFeedback(arm, 2500, 1000, 5, p, v, t) && near1(p, 1.0) && near1(v, 1.0) && near1(t, 1.0), "kArmHead raw 2500/1000/5 → 1.0/1.0/1.0Nm (tor ×0.2)");
 		// lift: 固定公式 ×10/1000/65536×(−1)+0.5, **无 direction** (§11.2 TX/RX 非逆); 力矩吃 direction
@@ -114,7 +126,7 @@ int main()
 		bad.slots[14].motor = 10;
 		check(!validateBoardLayout(bad, &why), "bus4 motor=10 越界拒 (10 槽)");
 		bad = demoLayout();
-		bad.slots[5] = {SlotKind::kArmHead, 1.0, 1.0, 0, 0, 0, 3};   // 与槽3同 (bus0,motor3)
+		bad.slots[5] = {SlotKind::kArmHead, 1.0, 1.0, 0, 0, 0, 3}; // 与槽3同 (bus0,motor3)
 		check(!validateBoardLayout(bad, &why), "重复物理槽拒 (两逻辑节点同 bus/motor)");
 		bad = demoLayout();
 		bad.slots[14] = {SlotKind::kLift, 1.0, 1.0, 0, 0, 3, 3};
@@ -140,14 +152,20 @@ int main()
 	{
 		const BoardLayout lay = demoLayout();
 		NodeCommand cmds[24 + 10];
-		for (int i = 0; i < 14; ++i) { cmds[i] = {NodeMode::kRun, true, 0, 0.0, 0.5, 80.0, 4.6}; }
-		cmds[14] = {NodeMode::kRun, true, 0, 0.01, 0.5, 0, 0};   // lift: {mode,wd,tau,speed,position} = vel 0.01, pos 0.5m
+		for (int i = 0; i < 14; ++i)
+		{
+			cmds[i] = {NodeMode::kRun, true, 0, 0.0, 0.5, 80.0, 4.6};
+		}
+		cmds[14] = {NodeMode::kRun, true, 0, 0.01, 0.5, 0, 0}; // lift: {mode,wd,tau,speed,position} = vel 0.01, pos 0.5m
 		uint8_t frame[kControlFrameSize];
 		// §12.1-5: bus4=0x00 (查询形态, 模式待现场) 不得携升降运动使能 —— 帧面拒绝
 		const uint8_t cw_query[4] = {kCtrlWordPcl, kCtrlWordPcl, kCtrlWordPcl, 0x00};
 		check(!encodeBoardControlV2(cmds, 24 + 10, lay, cw_query, frame, sizeof(frame)), "bus4=0x00 + lift kRun 拒收 (查询字不放运动使能)");
 		NodeCommand lift_off[24 + 10];
-		for (int i = 0; i < 14; ++i) { lift_off[i] = cmds[i]; }
+		for (int i = 0; i < 14; ++i)
+		{
+			lift_off[i] = cmds[i];
+		}
 		lift_off[14].mode = NodeMode::kStop;
 		check(encodeBoardControlV2(lift_off, 24 + 10, lay, cw_query, frame, sizeof(frame)), "bus4=0x00 + lift kStop 受理 (禁用槽零载荷)");
 		ControlFrameBits fq;
@@ -170,12 +188,15 @@ int main()
 		check(f.bus_chassis.motor[0].enable == 0 && f.bus_chassis.motor[9].enable == 0, "bus4 轮端全禁用, 槽9 备用零占位");
 		// tar_tor 位摆放 (源码 :453: /0.2 ×16 >>4)
 		NodeCommand tor_cmd[24 + 10];
-		for (int i = 0; i < 14; ++i) { tor_cmd[i] = {NodeMode::kRun, true, 3.0, 0.0, 0.0, 80.0, 4.6}; }
+		for (int i = 0; i < 14; ++i)
+		{
+			tor_cmd[i] = {NodeMode::kRun, true, 3.0, 0.0, 0.0, 80.0, 4.6};
+		}
 		check(encodeBoardControlV2(tor_cmd, 24 + 10, lay, cw, frame, sizeof(frame)), "tar_tor 编码受理");
 		std::memcpy(&f, frame, sizeof(f));
 		const int tor_expect = static_cast<int>(static_cast<short>(3.0 / 0.2 * 16.0)) >> 4;
 		check(f.bus[0].motor[0].tar_tor == tor_expect, "PCL tar_tor 3.0Nm → /0.2 位摆放 12 位 (HAL 同型)");
-		tor_cmd[0].tau = 500.0;   // 500/0.2=2500 > 2047 位宽
+		tor_cmd[0].tau = 500.0; // 500/0.2=2500 > 2047 位宽
 		check(!encodeBoardControlV2(tor_cmd, 24 + 10, lay, cw, frame, sizeof(frame)), "tar_tor 越位宽拒收 (HAL int16 越界是 UB, 预校验拒)");
 		// 未知控制字
 		const uint8_t cw_bad[4] = {kCtrlWordPcl, 0x33, kCtrlWordPcl, 0x00};
@@ -195,7 +216,7 @@ int main()
 		rf.bus[0].motor[0].cur_pos = 1250;
 		rf.bus[0].motor[0].enable = 1;
 		rf.bus[0].motor[0].error = 0;
-		rf.bus_chassis.motor[8].cur_pos = 0;   // lift 槽: 0 → 0.5m
+		rf.bus_chassis.motor[8].cur_pos = 0; // lift 槽: 0 → 0.5m
 		NodeFeedback fbs[24 + 10];
 		std::memcpy(rx, &rf, sizeof(rf));
 		check(decodeBoardResponseV2(rx, sizeof(rx), lay, kRunResponseId, fbs, 24 + 10), "运行反馈 id=0x02 受理 (capture 实录值)");
@@ -203,11 +224,16 @@ int main()
 		check(near1(fbs[14].position, 0.5, 1e-6), "lift 槽: raw 0 → 0.5m 零偏");
 		// §12.1-2: kUnused 空槽 (默认 bus=0/motor=0) 不得镜像槽0 的 status/error/enable/pos
 		const NodeFeedback & unused = fbs[15];
-		check(unused.state_raw == 0 && unused.error_raw == 0 && unused.mode == NodeMode::kStop &&
-			unused.position == 0.0 && unused.speed == 0.0 && unused.tau == 0.0, "RX kUnused 空槽 = 确定未配置态 (不镜像 slot0)");
+		check(
+			unused.state_raw == 0 && unused.error_raw == 0 && unused.mode == NodeMode::kStop && unused.position == 0.0 && unused.speed == 0.0 && unused.tau == 0.0,
+			"RX kUnused 空槽 = 确定未配置态 (不镜像 slot0)");
 		// 事务性 (§12.1-4): 失败 (错 id) 不改调用方输出
 		NodeFeedback keep[24 + 10];
-		for (int i = 0; i < 24 + 10; ++i) { keep[i].node_id = 0xEE; keep[i].position = -12345.0; }
+		for (int i = 0; i < 24 + 10; ++i)
+		{
+			keep[i].node_id = 0xEE;
+			keep[i].position = -12345.0;
+		}
 		rf.id = 0x33;
 		std::memcpy(rx, &rf, sizeof(rf));
 		check(!decodeBoardResponseV2(rx, sizeof(rx), lay, kRunResponseId, keep, 24 + 10), "未知 id 拒收");
@@ -215,19 +241,22 @@ int main()
 		check(keep[0].node_id == 0xEE && keep[0].position == -12345.0, "失败不改调用方输出 (无部分快照)");
 		// 非法布局 (不受信输入): 解码入口内部同源校验拒收, 不解引用
 		BoardLayout bad = demoLayout();
-		bad.slots[20].kind = SlotKind::kArmHead;   // bus0/motor0 默认 → 与槽0 重复 + 输出不受信
+		bad.slots[20].kind = SlotKind::kArmHead; // bus0/motor0 默认 → 与槽0 重复 + 输出不受信
 		rf.id = kRunResponseId;
 		std::memcpy(rx, &rf, sizeof(rf));
 		check(!decodeBoardResponseV2(rx, sizeof(rx), bad, kRunResponseId, keep, 24 + 10), "非法布局 (重复槽) 解码拒收");
 		BoardLayout bad2 = demoLayout();
-		bad2.slots[20] = {SlotKind::kArmHead, 1.0, 1.0, 0, 0, 3, 0};   // 臂 kind 挂 bus4 → 走底盘分支读 8 电机外的位? 校验先拒
+		bad2.slots[20] = {SlotKind::kArmHead, 1.0, 1.0, 0, 0, 3, 0}; // 臂 kind 挂 bus4 → 走底盘分支读 8 电机外的位? 校验先拒
 		check(!decodeBoardResponseV2(rx, sizeof(rx), bad2, kRunResponseId, keep, 24 + 10), "非法布局 (kind 通道错配) 解码拒收");
 	}
 
 	printf("[6] PCL 补充字帧 (源码 :292-293: ×10 定标)\n");
 	{
 		PclParam pm[kArmMotorsPerBus]{};
-		for (int i = 0; i < 8; ++i) { pm[i] = {true, 20.0, 23.0}; }
+		for (int i = 0; i < 8; ++i)
+		{
+			pm[i] = {true, 20.0, 23.0};
+		}
 		uint8_t frame[kControlFrameSize];
 		check(encodePclConfigFrame(1, pm, frame, sizeof(frame)), "PCL 帧编码受理");
 		ControlFrameBits f;
@@ -237,7 +266,7 @@ int main()
 		check(pcl.ctrl_word == 0x72, "目标总线 ctrl_word=0x72");
 		check(f.bus[0].ctrl_word == 0x00 && f.bus_chassis.ctrl_word == 0x00, "其余总线零化 (查询形态)");
 		check(pcl.motor[3].enable == 1 && pcl.motor[3].limit_tor == 200 && pcl.motor[3].ki == 230, "limit_tor 20→200, ki 23→230 (×10)");
-		pm[0].limit_tor = 500.0;   // 12 位上限 4095/10=409.5
+		pm[0].limit_tor = 500.0; // 12 位上限 4095/10=409.5
 		check(!encodePclConfigFrame(1, pm, frame, sizeof(frame)), "limit_tor 越位宽拒收");
 	}
 

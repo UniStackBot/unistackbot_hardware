@@ -1,11 +1,11 @@
 #ifndef UNISTACKBOT_STATEMACHINE__NODE_SAFETY_FACTORY_HPP_
 #define UNISTACKBOT_STATEMACHINE__NODE_SAFETY_FACTORY_HPP_
 
+#include "unistackbot_statemachine/node_safety.hpp"
+
 #include <memory>
 #include <string>
 #include <vector>
-
-#include "unistackbot_statemachine/node_safety.hpp"
 
 // 安全状态机工厂 —— 按名字创建 (同 protocol_factory 组织)。
 // 静态注册表 name→make(); **加一个协议的安全机 = src/node_safety_factory.cpp
@@ -20,6 +20,6 @@ namespace unistackbot_statemachine
 
 [[nodiscard]] std::vector<std::string> availableNodeSafetyMachines();
 
-}  // namespace unistackbot_statemachine
+} // namespace unistackbot_statemachine
 
-#endif  // UNISTACKBOT_STATEMACHINE__NODE_SAFETY_FACTORY_HPP_
+#endif // UNISTACKBOT_STATEMACHINE__NODE_SAFETY_FACTORY_HPP_

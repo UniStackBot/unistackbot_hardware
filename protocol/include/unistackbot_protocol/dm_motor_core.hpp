@@ -1,10 +1,10 @@
 #ifndef UNISTACKBOT_PROTOCOL__DM_MOTOR_CORE_HPP_
 #define UNISTACKBOT_PROTOCOL__DM_MOTOR_CORE_HPP_
 
+#include "unistackbot_protocol/protocol_core.hpp"
+
 #include <cstddef>
 #include <cstdint>
-
-#include "unistackbot_protocol/protocol_core.hpp"
 
 // dm_motor —— 达妙 DM 系关节电机协议内芯 (第二个实现, 真机接入 A1)。
 //
@@ -42,14 +42,14 @@ namespace unistackbot_protocol
 namespace dm_motor
 {
 
-constexpr std::size_t kFrameLen = 8;   // 命令/反馈/特殊帧通用长度
+constexpr std::size_t kFrameLen = 8; // 命令/反馈/特殊帧通用长度
 
 // 电机型号 = 限值档位 (MIT 定点量程; 手册+SDK 双源, 语义差异见 damiao_protocol.md §3:
 // tMax 是协议映射上界, 物理峰值与整机安全档另见手册/URDF effort)
 enum class DmMotorType : std::uint8_t
 {
-	kDm4310 = 0,   // j4-j6 + 夹爪; pMax 12.5, vMax 30, tMax 10
-	kDm4340 = 1,   // j1-j3;      pMax 12.5, vMax 8,  tMax 28
+	kDm4310 = 0, // j4-j6 + 夹爪; pMax 12.5, vMax 30, tMax 10
+	kDm4340 = 1, // j1-j3;      pMax 12.5, vMax 8,  tMax 28
 };
 
 struct LimitParam
@@ -75,12 +75,12 @@ constexpr double kPriorKd = 2.0;
 // 纯函数: 命令 → 8B 帧。mode 分派: kRun→MIT / kEnable→使能 / kStop→失能 /
 // kClear→清故障。失败 (0): buf 不足 / ratio≠1 / type 非法 / MIT 帧任一值非有限。
 // node_id 不入帧 (CAN ID 住帧头) —— 参数仅为接口对齐, 不校验。
-[[nodiscard]] std::size_t encodeFrame(std::uint8_t *buf, std::size_t cap, const NodeCommand &cmd, std::uint8_t node_id, double ratio, DmMotorType type);
+[[nodiscard]] std::size_t encodeFrame(std::uint8_t * buf, std::size_t cap, const NodeCommand & cmd, std::uint8_t node_id, double ratio, DmMotorType type);
 
 // 纯函数: 8B 帧 → 反馈。失败: len≠8 / ratio≠1 / type 非法。
 // 输出域: position/speed/tau=电机域, temp 直读℃, error_raw=ERR 半字节 (0/1/3-5/8-E),
 // state_raw=D0 原样 (ID|ERR), node_id=D0 低 4 位; mode 无协议信息保持 kStop。
-[[nodiscard]] bool decodeFrame(const std::uint8_t *frame, std::size_t len, NodeFeedback &fb, double ratio, DmMotorType type);
+[[nodiscard]] bool decodeFrame(const std::uint8_t * frame, std::size_t len, NodeFeedback & fb, double ratio, DmMotorType type);
 
 /*
  * 镜像方向 (2026-10-27, can1 虚拟电机/录制分析消费; 主站永不经 ProtocolCore 调用,
@@ -88,15 +88,15 @@ constexpr double kPriorKd = 2.0;
  * 纯函数: 8B 命令帧 → 命令。MIT 帧解位拼接; FF×7+FC/FD/FB 还原 kEnable/kStop/kClear。
  * 失败: buf 空 / len≠8 / ratio≠1 / type 非法。node_id 不入帧 (CAN ID 住帧头)。
  */
-[[nodiscard]] bool unpackCommand(const std::uint8_t *frame, std::size_t len, NodeCommand &cmd, double ratio, DmMotorType type);
+[[nodiscard]] bool unpackCommand(const std::uint8_t * frame, std::size_t len, NodeCommand & cmd, double ratio, DmMotorType type);
 
 /*
  * 纯函数: 反馈 → 8B 帧 (构造 D0=(ERR<<4)|ID + POS/VEL/T + 双温度; 温度截 int8/uint8)。
  * 失败: buf 空 / cap<8 / ratio≠1 / type 非法 / 任一值非有限。
  */
-[[nodiscard]] std::size_t packFeedback(std::uint8_t *buf, std::size_t cap, const NodeFeedback &fb, double ratio, DmMotorType type);
+[[nodiscard]] std::size_t packFeedback(std::uint8_t * buf, std::size_t cap, const NodeFeedback & fb, double ratio, DmMotorType type);
 
-}  // namespace dm_motor
+} // namespace dm_motor
 
 // ProtocolCore 的达妙实现 (一个子类, 型号=构造档位; 泵经接口多态调用, 测试直打纯函数)。
 class DmMotorCore final : public ProtocolCore
@@ -105,17 +105,26 @@ public:
 	// 型号必填 (无默认纪律: 量程即协议知识, 缺配置 fail-fast)
 	explicit DmMotorCore(dm_motor::DmMotorType type);
 
-	[[nodiscard]] ProtocolKind kind() const override { return ProtocolKind::kActuator; }
-	[[nodiscard]] bool ratio_valid(double ratio) const override { return ratio == 1.0; }
-	[[nodiscard]] bool id_valid(std::uint8_t node_id) const override { return node_id <= 0x7Fu; }   // CAN 11bit 实用域
+	[[nodiscard]] ProtocolKind kind() const override
+	{
+		return ProtocolKind::kActuator;
+	}
+	[[nodiscard]] bool ratio_valid(double ratio) const override
+	{
+		return ratio == 1.0;
+	}
+	[[nodiscard]] bool id_valid(std::uint8_t node_id) const override
+	{
+		return node_id <= 0x7Fu;
+	} // CAN 11bit 实用域
 	[[nodiscard]] FrameSpec framespec() const override;
-	[[nodiscard]] std::size_t encode(std::uint8_t *buf, std::size_t cap, const NodeCommand &cmd, std::uint8_t node_id, double ratio) const override;
-	[[nodiscard]] bool decode(const std::uint8_t *frame, std::size_t len, NodeFeedback &fb, double ratio) const override;
+	[[nodiscard]] std::size_t encode(std::uint8_t * buf, std::size_t cap, const NodeCommand & cmd, std::uint8_t node_id, double ratio) const override;
+	[[nodiscard]] bool decode(const std::uint8_t * frame, std::size_t len, NodeFeedback & fb, double ratio) const override;
 
 private:
 	dm_motor::DmMotorType type_;
 };
 
-}  // namespace unistackbot_protocol
+} // namespace unistackbot_protocol
 
 #endif

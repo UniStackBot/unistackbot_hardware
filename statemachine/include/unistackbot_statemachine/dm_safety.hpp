@@ -33,6 +33,6 @@ public:
 	[[nodiscard]] unistackbot_protocol::NodeCommand idle_command() const override;
 };
 
-}  // namespace unistackbot_statemachine
+} // namespace unistackbot_statemachine
 
-#endif  // UNISTACKBOT_STATEMACHINE__DM_SAFETY_HPP_
+#endif // UNISTACKBOT_STATEMACHINE__DM_SAFETY_HPP_

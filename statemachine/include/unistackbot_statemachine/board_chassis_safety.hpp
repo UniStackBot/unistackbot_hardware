@@ -37,5 +37,5 @@ public:
 	[[nodiscard]] unistackbot_protocol::NodeCommand idle_command() const override;
 };
 
-}  // namespace unistackbot_statemachine
-#endif  // UNISTACKBOT_STATEMACHINE__BOARD_CHASSIS_SAFETY_HPP_
+} // namespace unistackbot_statemachine
+#endif // UNISTACKBOT_STATEMACHINE__BOARD_CHASSIS_SAFETY_HPP_

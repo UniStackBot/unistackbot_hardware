@@ -7,27 +7,28 @@
  *   锚 3: 假数据规则 底盘电机 i: vel=1000+i, pos=5000+i*100, tor=i, status=3, error=0
  * python 位解释对照 (fake_motor.py decode_tar_vel): 8 字节小端整数按位域取 [34,49) 位
  */
-#include <cstdio>
-#include <cstring>
-
 #include "unistackbot_protocol/board_protocol.hpp"
 #include "unistackbot_protocol/fake_board.hpp"
 
+#include <cstdio>
+#include <cstring>
+
 using namespace unistackbot_protocol;
 
-static int g_pass = 0, g_fail = 0;
-#define CHECK(cond, name)                                                                                              \
-	do                                                                                                                  \
-	{                                                                                                                   \
-		if (cond)                                                                                                       \
-		{                                                                                                               \
-			++g_pass;                                                                                                   \
-		}                                                                                                               \
-		else                                                                                                            \
-		{                                                                                                               \
-			++g_fail;                                                                                                   \
-			std::printf("FAIL: %s (line %d)\n", name, __LINE__);                                                         \
-		}                                                                                                               \
+static int g_pass = 0;
+static int g_fail = 0;
+#define CHECK(cond, name)                                                                                                                                                                              \
+	do                                                                                                                                                                                                 \
+	{                                                                                                                                                                                                  \
+		if (cond)                                                                                                                                                                                      \
+		{                                                                                                                                                                                              \
+			++g_pass;                                                                                                                                                                                  \
+		}                                                                                                                                                                                              \
+		else                                                                                                                                                                                           \
+		{                                                                                                                                                                                              \
+			++g_fail;                                                                                                                                                                                  \
+			std::printf("FAIL: %s (line %d)\n", name, __LINE__);                                                                                                                                       \
+		}                                                                                                                                                                                              \
 	} while (0)
 
 // fake_motor.py 同款位解释 (小端整数取位 + 符号扩展) —— 独立于位域 struct 的第二视角
@@ -38,7 +39,7 @@ static int64_t pyBits(const uint8_t * p, size_t bitOff, size_t width)
 	int64_t v = static_cast<int64_t>((raw >> bitOff) & ((uint64_t{1} << width) - 1));
 	if ((v & (int64_t{1} << (width - 1))) != 0)
 	{
-		v -= int64_t{1} << width;   // python: raw & 0x4000 → raw -= 0x8000 同款
+		v -= int64_t{1} << width; // python: raw & 0x4000 → raw -= 0x8000 同款
 	}
 	return v;
 }
@@ -59,8 +60,7 @@ int main()
 		CHECK(pyBits(buf + 198 + 3 * 8, 34, 15) == anchor, "tar_vel py-view m3");
 		ControlFrameBits back{};
 		CHECK(decodeControl(buf, sizeof(buf), back), "decodeControl");
-		CHECK(back.bus_chassis.motor[0].tar_vel == anchor && back.bus_chassis.motor[3].tar_vel == anchor,
-			"tar_vel roundtrip");
+		CHECK(back.bus_chassis.motor[0].tar_vel == anchor && back.bus_chassis.motor[3].tar_vel == anchor, "tar_vel roundtrip");
 	}
 
 	// ── 2. _MotorCmd 全字段往返 (位域无稀释) ──
@@ -79,8 +79,7 @@ int main()
 		ControlFrameBits back{};
 		CHECK(decodeControl(buf, sizeof(buf), back), "decode full");
 		const MotorCmdBits & r = back.bus[2].motor[5];
-		CHECK(r.enable == 1 && r.kd_ki == 712 && r.kp == 1397 && r.tar_tor == -321 && r.tar_vel == -16001 &&
-				r.tar_pos == 16001, "MotorCmd all-fields roundtrip (含负值符号位)");
+		CHECK(r.enable == 1 && r.kd_ki == 712 && r.kp == 1397 && r.tar_tor == -321 && r.tar_vel == -16001 && r.tar_pos == 16001, "MotorCmd all-fields roundtrip (含负值符号位)");
 	}
 
 	// ── 3. 帧级合法性门 ──
@@ -109,15 +108,13 @@ int main()
 		const ResponseFrameBits rsp = board.process(cmd);
 		CHECK(rsp.ts == 42, "ts echo");
 		// 底盘 golden 假数据
-		CHECK(rsp.bus_chassis.motor[0].cur_vel == 1000 && rsp.bus_chassis.motor[0].cur_pos == 5000 &&
-				rsp.bus_chassis.motor[0].cur_tor == 0 && rsp.bus_chassis.motor[0].status == 3 &&
-				rsp.bus_chassis.motor[0].error == 0, "chassis fake m0");
-		CHECK(rsp.bus_chassis.motor[9].cur_vel == 1009 && rsp.bus_chassis.motor[9].cur_pos == 5900 &&
-				rsp.bus_chassis.motor[9].cur_tor == 9, "chassis fake m9");
+		CHECK(
+			rsp.bus_chassis.motor[0].cur_vel == 1000 && rsp.bus_chassis.motor[0].cur_pos == 5000 && rsp.bus_chassis.motor[0].cur_tor == 0 && rsp.bus_chassis.motor[0].status == 3 &&
+				rsp.bus_chassis.motor[0].error == 0,
+			"chassis fake m0");
+		CHECK(rsp.bus_chassis.motor[9].cur_vel == 1009 && rsp.bus_chassis.motor[9].cur_pos == 5900 && rsp.bus_chassis.motor[9].cur_tor == 9, "chassis fake m9");
 		// 臂回声
-		CHECK(rsp.bus[0].motor[3].cur_pos == 2984 && rsp.bus[0].motor[3].cur_vel == 540 &&
-				rsp.bus[0].motor[3].enable == 1 && rsp.bus[0].motor[3].status == kCtrlWordPdMit,
-			"arm echo");
+		CHECK(rsp.bus[0].motor[3].cur_pos == 2984 && rsp.bus[0].motor[3].cur_vel == 540 && rsp.bus[0].motor[3].enable == 1 && rsp.bus[0].motor[3].status == kCtrlWordPdMit, "arm echo");
 		// Response 编码 → 按实录偏移复查底盘 m0 (290 + 0*16 的 int32 视角)
 		uint8_t rbuf[kResponseFrameSize];
 		CHECK(encodeResponse(rsp, rbuf, sizeof(rbuf)) && rbuf[1] == kResponseFrameId, "encode response");
@@ -126,8 +123,7 @@ int main()
 		CHECK(vel0 == 1000, "chassis m0 vel at golden offset 290");
 		// 编解码整体往返
 		ResponseFrameBits rback{};
-		CHECK(decodeResponse(rbuf, sizeof(rbuf), rback) && rback.bus[0].motor[3].cur_pos == 2984,
-			"response roundtrip");
+		CHECK(decodeResponse(rbuf, sizeof(rbuf), rback) && rback.bus[0].motor[3].cur_pos == 2984, "response roundtrip");
 		CHECK(board.framesHandled() == 1, "frame counter");
 	}
 
@@ -146,9 +142,13 @@ int main()
 	// ── 5. 聚合编解码 (中立词汇; 2026-11-02 总线/协议拆分) ──
 	{
 		NodeCommand cmds[3] = {};
-		cmds[0].mode = NodeMode::kRun; cmds[0].position = 0.5; cmds[0].speed = 0.25;
-		cmds[1].mode = NodeMode::kStop; cmds[1].position = -1.0;
-		cmds[2].mode = NodeMode::kRun; cmds[2].position = 0.123;
+		cmds[0].mode = NodeMode::kRun;
+		cmds[0].position = 0.5;
+		cmds[0].speed = 0.25;
+		cmds[1].mode = NodeMode::kStop;
+		cmds[1].position = -1.0;
+		cmds[2].mode = NodeMode::kRun;
+		cmds[2].position = 0.123;
 		uint8_t buf[kControlFrameSize] = {0};
 		CHECK(encodeBoardControl(cmds, 3, buf, sizeof(buf)), "encodeBoardControl ok");
 		ControlFrameBits f{};
@@ -159,7 +159,7 @@ int main()
 		// 经 FakeBoard 回声 → 中立词汇回环
 		FakeBoard board;
 		NodeFeedback fbs[3] = {};
-		CHECK(decodeBoardResponse(reinterpret_cast<const uint8_t *>("") , 0, fbs, 3) == false, "坏帧拒收");
+		CHECK(decodeBoardResponse(reinterpret_cast<const uint8_t *>(""), 0, fbs, 3) == false, "坏帧拒收");
 		const ResponseFrameBits rsp = board.process(f);
 		uint8_t rbuf[kResponseFrameSize];
 		CHECK(encodeResponse(rsp, rbuf, sizeof(rbuf)), "response 编码");
@@ -169,12 +169,12 @@ int main()
 		CHECK((fbs[0].state_raw & 0x100) != 0 && (fbs[1].state_raw & 0x100) == 0, "state_raw enable 位打包");
 		// 非有限拒收 + ctrl_word 覆盖
 		NodeCommand bad[1] = {};
-		bad[0].mode = NodeMode::kRun; bad[0].position = 1.0 / 0.0 * 0.0;   // NaN
+		bad[0].mode = NodeMode::kRun;
+		bad[0].position = 1.0 / 0.0 * 0.0; // NaN
 		CHECK(!encodeBoardControl(bad, 1, buf, sizeof(buf)), "NaN 拒收");
 		NodeCommand ok1[1] = {};
 		ok1[0].mode = NodeMode::kRun;
-		CHECK(encodeBoardControl(ok1, 1, buf, sizeof(buf), kCtrlWordReset) &&
-			decodeControl(buf, sizeof(buf), f) && f.bus[0].ctrl_word == kCtrlWordReset, "ctrl_word 覆盖");
+		CHECK(encodeBoardControl(ok1, 1, buf, sizeof(buf), kCtrlWordReset) && decodeControl(buf, sizeof(buf), f) && f.bus[0].ctrl_word == kCtrlWordReset, "ctrl_word 覆盖");
 	}
 
 	std::printf("board_protocol: %d pass, %d fail\n", g_pass, g_fail);

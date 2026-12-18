@@ -37,7 +37,7 @@ target_link_libraries(${PROJECT_NAME} PUBLIC
 
 add_executable(fake_board_daemon src/fake_board_daemon.cpp)
 target_compile_features(fake_board_daemon PUBLIC cxx_std_17)
-target_link_libraries(fake_board_daemon unistackbot_protocol::unistackbot_protocol)
+target_link_libraries(fake_board_daemon unistackbot_protocol::unistackbot_protocol unistackbot_common::unistackbot_common Threads::Threads)
 install(TARGETS fake_board_daemon DESTINATION lib/${PROJECT_NAME})
 
 install(TARGETS ${PROJECT_NAME} EXPORT ${PROJECT_NAME}Targets

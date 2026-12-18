@@ -22,15 +22,14 @@
 // 厂商甲骨文头必须最先 include——它自带 constexpr M_PI, 若 <cmath> 先到,
 // glibc 的 M_PI 宏会让它的成员定义炸掉 (顺序敏感, 只影响测试编译)
 #include "MotorProtocol.h"
+#include "unistackbot_protocol/protocol_factory.hpp"
+#include "unistackbot_protocol/unitree_im_core.hpp"
 
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <vector>
-
-#include "unistackbot_protocol/unitree_im_core.hpp"
-#include "unistackbot_protocol/protocol_factory.hpp"
 
 using unistackbot_protocol::NodeCommand;
 using unistackbot_protocol::NodeFeedback;
@@ -45,7 +44,7 @@ namespace
 int g_fail = 0;
 int g_case = 0;
 
-void check(bool ok, const char *what)
+void check(bool ok, const char * what)
 {
 	++g_case;
 	if (!ok)
@@ -56,7 +55,7 @@ void check(bool ok, const char *what)
 }
 
 // 厂商 float 字段对拍: float 存储精度容差
-void checkF(double a, float b, const char *what)
+void checkF(double a, float b, const char * what)
 {
 	const double scale = std::max(1.0, std::max(std::fabs(a), std::fabs(static_cast<double>(b))));
 	++g_case;
@@ -76,7 +75,11 @@ void testEncodeOracle()
 	MotorProtocol oracle;
 	struct Vals
 	{
-		double tau, spd, pos, kp, kd;
+		double tau;
+		double spd;
+		double pos;
+		double kp;
+		double kd;
 	};
 	const std::vector<Vals> cases = {
 		{0, 0, 0, 0, 0},
@@ -93,7 +96,7 @@ void testEncodeOracle()
 		{
 			for (int tmo = 0; tmo <= 1; ++tmo)
 			{
-				for (const Vals &v : cases)
+				for (const Vals & v : cases)
 				{
 					NodeCommand cmd;
 					cmd.mode = mode == 1 ? NodeMode::kRun : NodeMode::kStop;
@@ -105,8 +108,9 @@ void testEncodeOracle()
 					cmd.kd = v.kd;
 
 					std::uint8_t mine[20] = {};
-					std::vector<std::uint8_t> ref = oracle.buildControlPacket(static_cast<std::uint8_t>(id), static_cast<std::uint8_t>(mode),
-						tmo == 1, static_cast<float>(v.tau), static_cast<float>(v.spd), static_cast<float>(v.pos), static_cast<float>(v.kp), static_cast<float>(v.kd));
+					std::vector<std::uint8_t> ref = oracle.buildControlPacket(
+						static_cast<std::uint8_t>(id), static_cast<std::uint8_t>(mode), tmo == 1, static_cast<float>(v.tau), static_cast<float>(v.spd), static_cast<float>(v.pos),
+						static_cast<float>(v.kp), static_cast<float>(v.kd));
 
 					const std::size_t n = encodeFrame(mine, sizeof(mine), cmd, static_cast<std::uint8_t>(id), kOracleRatio);
 					char what[96];
@@ -144,13 +148,12 @@ void testDecodeOracle()
 		{7, 0, true, -10, 120, 100, -5120, -640, -65536, 0x00000100u, 0},
 		{14, 1, false, 80, 200, 90, 12345, -4321, 12345678, 0, 5},
 	};
-	for (const Synth &s : cases)
+	for (const Synth & s : cases)
 	{
 		std::uint8_t f[26] = {};
 		f[0] = 0xFC;
 		f[1] = 0xEE;
-		f[2] = static_cast<std::uint8_t>((s.id & 0x0Fu) | ((s.mode & 0x07u) << 4) |
-			(s.timeout ? 0x80u : 0u));
+		f[2] = static_cast<std::uint8_t>((s.id & 0x0Fu) | ((s.mode & 0x07u) << 4) | (s.timeout ? 0x80u : 0u));
 		f[3] = static_cast<std::uint8_t>(s.t1);
 		f[4] = s.t2;
 		f[5] = s.vol;
@@ -209,8 +212,9 @@ void testDecodeOracle()
 void testCrcTable()
 {
 	// 标准字节的表 (与厂商表同构——帧 CRC 用字序变体, 表本身按字节序生成)
-	auto tableEntry = [](std::uint8_t idx) {
-		std::uint32_t crc = static_cast<std::uint32_t>(idx) << 24;   // 字节置于 bit31 顶
+	auto tableEntry = [](std::uint8_t idx)
+	{
+		std::uint32_t crc = static_cast<std::uint32_t>(idx) << 24; // 字节置于 bit31 顶
 		for (int i = 0; i < 8; ++i)
 		{
 			crc = (crc & 0x80000000u) != 0u ? (crc << 1) ^ 0x04C11DB7u : crc << 1;
@@ -218,13 +222,9 @@ void testCrcTable()
 		return crc;
 	};
 	const std::uint32_t vendor[] = {
-		0x00000000u, 0x04C11DB7u, 0x09823B6Eu, 0x0D4326D9u, 0x130476DCu, 0x17C56B6Bu,
-		0x1A864DB2u, 0x1E475005u, 0x2608EDB8u, 0x22C9F00Fu, 0x2F8AD6D6u, 0x2B4BCB61u,
-		0x350C9B64u, 0x31CD86D3u, 0x3C8EA00Au, 0x384FBDBDu, 0x4C11DB70u, 0x48D0C6C7u,
-		0x4593E01Eu, 0x4152FDA9u, 0x5F15ADACu, 0x5BD4B01Bu, 0x569796C2u, 0x52568B75u,
-		0x6A1936C8u, 0x6ED82B7Fu, 0x639B0DA6u, 0x675A1011u, 0x791D4014u, 0x7DDC5DA3u,
-		0x709F7B7Au, 0x745E66CDu, 0x9823B6E0u, 0x9CE2AB57u, 0x91A18D8Eu, 0x95609039u,
-		0x8B27C03Cu, 0x8FE6DD8Bu, 0x82A5FB52u, 0x8664E6E5u,
+		0x00000000u, 0x04C11DB7u, 0x09823B6Eu, 0x0D4326D9u, 0x130476DCu, 0x17C56B6Bu, 0x1A864DB2u, 0x1E475005u, 0x2608EDB8u, 0x22C9F00Fu, 0x2F8AD6D6u, 0x2B4BCB61u, 0x350C9B64u, 0x31CD86D3u,
+		0x3C8EA00Au, 0x384FBDBDu, 0x4C11DB70u, 0x48D0C6C7u, 0x4593E01Eu, 0x4152FDA9u, 0x5F15ADACu, 0x5BD4B01Bu, 0x569796C2u, 0x52568B75u, 0x6A1936C8u, 0x6ED82B7Fu, 0x639B0DA6u, 0x675A1011u,
+		0x791D4014u, 0x7DDC5DA3u, 0x709F7B7Au, 0x745E66CDu, 0x9823B6E0u, 0x9CE2AB57u, 0x91A18D8Eu, 0x95609039u, 0x8B27C03Cu, 0x8FE6DD8Bu, 0x82A5FB52u, 0x8664E6E5u,
 	};
 	for (std::size_t i = 0; i < sizeof(vendor) / sizeof(vendor[0]); ++i)
 	{
@@ -247,7 +247,8 @@ void testRatios()
 		std::uint8_t f[20] = {};
 		check(encodeFrame(f, sizeof(f), cmd, 2, ratio) == 20, "ratio encode");
 		const double rr = ratio;
-		const auto expect_i16 = [](double raw) {
+		const auto expect_i16 = [](double raw)
+		{
 			return static_cast<std::int16_t>(std::lround(std::min(32767.0, std::max(-32768.0, raw))));
 		};
 		const std::int16_t e_tau = expect_i16(cmd.tau / rr * 2560.0);
@@ -301,7 +302,7 @@ void testStateAndRejects()
 	h[24] = static_cast<std::uint8_t>((c >> 16) & 0xFF);
 	h[25] = static_cast<std::uint8_t>((c >> 24) & 0xFF);
 	check(decodeFrame(h, 26, out, kOracleRatio), "handmade fb ok");
-	h[23] ^= 0x01;   // 破 CRC
+	h[23] ^= 0x01; // 破 CRC
 	check(!decodeFrame(h, 26, out, kOracleRatio), "reject crc");
 }
 
@@ -366,15 +367,17 @@ void testClearFrame()
 	NodeCommand cmd;
 	cmd.mode = NodeMode::kClear;
 	cmd.watchdog_enable = false;
-	cmd.tau = 123.0;   // 须被忽略 (魔数强制)
+	cmd.tau = 123.0; // 须被忽略 (魔数强制)
 	cmd.position = 0.5;
 	cmd.kp = 10.0;
 	check(encodeFrame(f, sizeof(f), cmd, 3, 32.0) == 20, "clear frame encode");
 	check(f[2] == 0x63, "clear mode bits=6 (高半字节) + id=3");
 	check(f[4] == 0x00 && f[5] == 0xFF, "tor_raw forced -256 (LE)");
 	const std::uint32_t crc = unistackbot_protocol::unitree_im::crc32(f, 16);
-	check(f[16] == static_cast<std::uint8_t>(crc & 0xFF) && f[17] == static_cast<std::uint8_t>((crc >> 8) & 0xFF) && f[18] == static_cast<std::uint8_t>((crc >> 16) & 0xFF) &&
-		f[19] == static_cast<std::uint8_t>((crc >> 24) & 0xFF), "clear frame CRC field");
+	check(
+		f[16] == static_cast<std::uint8_t>(crc & 0xFF) && f[17] == static_cast<std::uint8_t>((crc >> 8) & 0xFF) && f[18] == static_cast<std::uint8_t>((crc >> 16) & 0xFF) &&
+			f[19] == static_cast<std::uint8_t>((crc >> 24) & 0xFF),
+		"clear frame CRC field");
 	// 看门狗位组合: 默认 true → 0xB6
 	cmd.watchdog_enable = true;
 	check(encodeFrame(f, sizeof(f), cmd, 3, 32.0) == 20, "clear frame encode wd");
@@ -383,9 +386,9 @@ void testClearFrame()
 
 void testFactoryAndInterface()
 {
-	using unistackbot_protocol::ProtocolCore;
 	using unistackbot_protocol::availableProtocolCores;
 	using unistackbot_protocol::createProtocolCore;
+	using unistackbot_protocol::ProtocolCore;
 
 	std::unique_ptr<ProtocolCore> core = createProtocolCore("unitree_im");
 	check(core != nullptr, "factory creates unitree_im");
@@ -394,7 +397,7 @@ void testFactoryAndInterface()
 	// 注册表加性扩展 (2026-10-21 dm_motor 进驻): 本测试只保证 unitree_im 在列 ——
 	// 精确集合断言退役 (每加协议都要改老测试 = 注册表增长的假失败)
 	bool unitree_listed = false;
-	for (const auto &n : names)
+	for (const auto & n : names)
 	{
 		unitree_listed = unitree_listed || n == "unitree_im";
 	}
@@ -404,7 +407,7 @@ void testFactoryAndInterface()
 	{
 		return;
 	}
-	ProtocolCore &p = *core;   // 全程只握基类指针
+	ProtocolCore & p = *core; // 全程只握基类指针
 
 	// framespec 经接口
 	const auto spec = p.framespec();
@@ -429,7 +432,7 @@ void testFactoryAndInterface()
 	std::uint8_t f[26] = {};
 	f[0] = 0xFC;
 	f[1] = 0xEE;
-	f[2] = 0x11;   // id=1, mode=1(FOC)
+	f[2] = 0x11; // id=1, mode=1(FOC)
 	f[3] = 45;
 	f[5] = 96;
 	const std::uint32_t c = unistackbot_protocol::unitree_im::crc32(f + 2, 20);
@@ -442,7 +445,7 @@ void testFactoryAndInterface()
 	check(fb.node_id == 1 && fb.mode == NodeMode::kRun, "poly decode fields");
 }
 
-}  // namespace
+} // namespace
 
 // 探路契约 (B1, protocol_core.hpp: 帧合法时 decode 必填 node_id 且不依赖 ratio) ——
 // 串口主站 classifyFrame 的探路路由 (ratio[0] 探路取 id 定槽 → ratio[i] 重解码) 依赖此契约
@@ -451,21 +454,31 @@ void testProbeContract()
 	std::uint8_t f[26] = {};
 	f[0] = 0xFC;
 	f[1] = 0xEE;
-	f[2] = static_cast<std::uint8_t>((7 & 0x0Fu) | (1u << 4));   // id=7 | mode=1
-	f[3] = 40; f[4] = 50; f[5] = 48;
-	f[6] = 0x00; f[7] = 0x0A; f[8] = 0x80; f[9] = 0x02;
-	f[10] = 0x00; f[11] = 0x00; f[12] = 0x00; f[13] = 0x01; f[14] = 0x00;
+	f[2] = static_cast<std::uint8_t>((7 & 0x0Fu) | (1u << 4)); // id=7 | mode=1
+	f[3] = 40;
+	f[4] = 50;
+	f[5] = 48;
+	f[6] = 0x00;
+	f[7] = 0x0A;
+	f[8] = 0x80;
+	f[9] = 0x02;
+	f[10] = 0x00;
+	f[11] = 0x00;
+	f[12] = 0x00;
+	f[13] = 0x01;
+	f[14] = 0x00;
 	const std::uint32_t crc = unistackbot_protocol::unitree_im::crc32(f + 2, 20);
 	f[22] = static_cast<std::uint8_t>(crc & 0xFF);
 	f[23] = static_cast<std::uint8_t>((crc >> 8) & 0xFF);
 	f[24] = static_cast<std::uint8_t>((crc >> 16) & 0xFF);
 	f[25] = static_cast<std::uint8_t>((crc >> 24) & 0xFF);
-	NodeFeedback fa, fb, fc;
+	NodeFeedback fa;
+	NodeFeedback fb;
+	NodeFeedback fc;
 	check(decodeFrame(f, 26, fa, 38.0 / 3.0), "契约帧 r=38/3 decode");
 	check(decodeFrame(f, 26, fb, 32.0), "契约帧 r=32 decode");
 	check(decodeFrame(f, 26, fc, 6.33), "契约帧 r=6.33 decode");
-	check(fa.node_id == fb.node_id && fb.node_id == fc.node_id && fa.node_id == 7,
-		"同帧不同 ratio node_id 相同 (探路契约)");
+	check(fa.node_id == fb.node_id && fb.node_id == fc.node_id && fa.node_id == 7, "同帧不同 ratio node_id 相同 (探路契约)");
 }
 
 int main()

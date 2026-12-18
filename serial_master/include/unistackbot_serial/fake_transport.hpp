@@ -1,15 +1,15 @@
 #ifndef UNISTACKBOT_SERIAL__FAKE_TRANSPORT_HPP_
 #define UNISTACKBOT_SERIAL__FAKE_TRANSPORT_HPP_
 
+#include "unistackbot_serial/io_transport.hpp"
+
 #include <atomic>
-#include <memory>
-#include <vector>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <functional>
-
-#include "unistackbot_serial/io_transport.hpp"
+#include <memory>
+#include <vector>
 
 // FakeTransport —— 假总线 (测试设施, 不进生产链路): 写入的字节交给 responder
 // (假电机: 解析命令帧 → 返回应答字节), 应答入 RX 队列供 read 排干。
@@ -25,21 +25,35 @@ public:
 	// responder: 输入本批写入字节, 向 out 缓冲产出应答字节, 返回应答字节数
 	using Responder = std::function<std::size_t(const std::uint8_t *, std::size_t, std::uint8_t *)>;
 
-	explicit FakeTransport(Responder responder) : responder_(std::move(responder)) {}
+	explicit FakeTransport(Responder responder) : responder_(std::move(responder))
+	{
+	}
 
 	// ── 故障注入旋钮 ──
-	void set_drop_responses(std::size_t n) { drop_remaining_ = n; }
-	void set_corrupt_next_response() { corrupt_next_ = true; }
+	void set_drop_responses(std::size_t n)
+	{
+		drop_remaining_ = n;
+	}
+	void set_corrupt_next_response()
+	{
+		corrupt_next_ = true;
+	}
 	void set_fragment_next_response(std::size_t first_chunk)
 	{
 		fragment_at_ = first_chunk;
 	}
 
 	// ── 统计 (测试断言用) ──
-	[[nodiscard]] std::uint64_t write_calls() const { return write_calls_; }
-	[[nodiscard]] std::uint64_t bytes_written() const { return bytes_written_; }
+	[[nodiscard]] std::uint64_t write_calls() const
+	{
+		return write_calls_;
+	}
+	[[nodiscard]] std::uint64_t bytes_written() const
+	{
+		return bytes_written_;
+	}
 
-	ssize_t read(std::uint8_t *buf, std::size_t cap) override
+	ssize_t read(std::uint8_t * buf, std::size_t cap) override
 	{
 		std::size_t n = 0;
 		while (n < cap && !rx_.empty())
@@ -50,23 +64,32 @@ public:
 		return static_cast<ssize_t>(n);
 	}
 
-	ssize_t write(const std::uint8_t *buf, std::size_t n) override
+	ssize_t write(const std::uint8_t * buf, std::size_t n) override
 	{
 		++write_calls_;
 		bytes_written_ += n;
 		std::uint8_t resp[512];
 		const std::size_t r = responder_(buf, n, resp);
 		auto remaining = drop_remaining_.load();
-		while (remaining) {
+		while (remaining)
+		{
 			if (drop_remaining_.compare_exchange_weak(remaining, remaining - 1))
+			{
 				return static_cast<ssize_t>(n);
+			}
 		}
-		if (!r) return static_cast<ssize_t>(n);
+		if (!r)
+		{
+			return static_cast<ssize_t>(n);
+		}
 		append_response(resp, r);
 		return static_cast<ssize_t>(n);
 	}
 
-	[[nodiscard]] std::size_t bytes_available() const override { return rx_.size(); }
+	[[nodiscard]] std::size_t bytes_available() const override
+	{
+		return rx_.size();
+	}
 
 	void close() override
 	{
@@ -74,12 +97,18 @@ public:
 		closed_->store(true);
 	}
 
-	[[nodiscard]] bool closed() const { return closed_->load(); }
+	[[nodiscard]] bool closed() const
+	{
+		return closed_->load();
+	}
 	// Keep the close observation alive after SerialMaster destroys its transport.
-	[[nodiscard]] std::shared_ptr<const std::atomic<bool>> closeSignal() const { return closed_; }
+	[[nodiscard]] std::shared_ptr<const std::atomic<bool>> closeSignal() const
+	{
+		return closed_;
+	}
 
 private:
-	void append_response(const std::uint8_t *data, std::size_t n)
+	void append_response(const std::uint8_t * data, std::size_t n)
 	{
 		std::size_t emit = n;
 		const auto fragment = fragment_at_.exchange(0);
@@ -92,7 +121,7 @@ private:
 		{
 			rx_.push_back(data[0]);
 			rx_.push_back(data[1]);
-			rx_.push_back(static_cast<std::uint8_t>(data[2] ^ 0x5Au));   // 破坏载荷首字节
+			rx_.push_back(static_cast<std::uint8_t>(data[2] ^ 0x5Au)); // 破坏载荷首字节
 			for (std::size_t i = 3; i < emit; ++i)
 			{
 				rx_.push_back(data[i]);
@@ -124,6 +153,6 @@ private:
 	std::atomic<std::uint64_t> bytes_written_{0};
 };
 
-}  // namespace unistackbot_serial
+} // namespace unistackbot_serial
 
 #endif

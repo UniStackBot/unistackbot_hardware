@@ -13,19 +13,19 @@
  *       -I../include -I../../protocol/include -I../../statemachine/include \
  *       -o /tmp/test_master_base && /tmp/test_master_base
  */
+#include "unistackbot_bus/master_factory.hpp"
+
 #include <cstdio>
 #include <type_traits>
 #include <vector>
 
-#include "unistackbot_bus/master_factory.hpp"
-
+using unistackbot_bus::availableMasters;
+using unistackbot_bus::createMaster;
 using unistackbot_bus::MasterBase;
 using unistackbot_bus::MasterConfig;
-using unistackbot_bus::NodeSpec;
 using unistackbot_bus::NodeSnapshot;
-using unistackbot_bus::availableMasters;
+using unistackbot_bus::NodeSpec;
 using unistackbot_bus::registerMaster;
-using unistackbot_bus::createMaster;
 
 namespace
 {
@@ -33,7 +33,7 @@ namespace
 int g_fail = 0;
 int g_case = 0;
 
-void check(bool ok, const char *what)
+void check(bool ok, const char * what)
 {
 	++g_case;
 	if (!ok)
@@ -43,7 +43,7 @@ void check(bool ok, const char *what)
 	}
 }
 
-}  // namespace
+} // namespace
 
 int main()
 {
@@ -52,7 +52,7 @@ int main()
 	check(true, "MasterBase is abstract");
 
 	// ①b 交互类别完整性: 周期交换 + 慢通道事务 + 意图三件套 + 急停
-		using PubCmdFn = void (MasterBase::*)(const unistackbot_protocol::NodeCommand *, std::size_t);
+	using PubCmdFn = void (MasterBase::*)(const unistackbot_protocol::NodeCommand *, std::size_t);
 	static_assert(std::is_member_function_pointer_v<PubCmdFn>, "PDO-form cyclic exchange present");
 	static_assert(std::is_member_function_pointer_v<decltype(&MasterBase::read_param)>, "SDO-form slow-channel read present");
 	static_assert(std::is_member_function_pointer_v<decltype(&MasterBase::write_param)>, "SDO-form slow-channel write present");
@@ -70,7 +70,7 @@ int main()
 	// ③ 配置/载荷类型: 默认构造 + 数量运行期 (无编译期容量上限)
 	MasterConfig cfg;
 	check(cfg.nodes.empty() && cfg.rate_hz == 0.0, "default init: empty node table");
-	cfg.nodes.resize(24);   // r1_pro 整机形态 (24 电机) —— 旧 kMaxNodes=16 撞界实证
+	cfg.nodes.resize(24); // r1_pro 整机形态 (24 电机) —— 旧 kMaxNodes=16 撞界实证
 	check(cfg.nodes.size() == 24, "node table runtime-sized (24 ok)");
 	NodeSpec spec;
 	check(spec.id == 0 && spec.ratio == 0.0 && spec.protocol.empty(), "NodeSpec default");

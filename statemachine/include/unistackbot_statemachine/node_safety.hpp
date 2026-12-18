@@ -67,7 +67,10 @@ public:
 	// ── 中立骨架 (协议无关) ──
 
 	// 当前粗态 (快照层可在其上按 last_seen 超陈覆盖为 kUnknown——信念撤销, 不改本机)。
-	[[nodiscard]] NeutralState state() const { return state_; }
+	[[nodiscard]] NeutralState state() const
+	{
+		return state_;
+	}
 
 	// 最近反馈 (命令生成/锚定的数据源)。
 	[[nodiscard]] const unistackbot_protocol::NodeFeedback & last_feedback() const
@@ -76,10 +79,16 @@ public:
 	}
 
 	// 能否使能: 守卫 = 在 READY 态 (有新鲜反馈 + 无故障由状态机映射保证)。
-	[[nodiscard]] bool can_enable() const { return state_ == NeutralState::kReady; }
+	[[nodiscard]] bool can_enable() const
+	{
+		return state_ == NeutralState::kReady;
+	}
 
 	// 能否清故障: 只有 FAULT 态需要清。
-	[[nodiscard]] bool can_clear_fault() const { return state_ == NeutralState::kFault; }
+	[[nodiscard]] bool can_clear_fault() const
+	{
+		return state_ == NeutralState::kFault;
+	}
 
 	// ── 意图请求 (泵下一拍消费) ──
 
@@ -112,10 +121,22 @@ public:
 		}
 	}
 
-	[[nodiscard]] bool enable_requested() const { return enable_req_; }
-	[[nodiscard]] bool disable_requested() const { return disable_req_; }
-	[[nodiscard]] bool fault_clear_requested() const { return fault_clear_req_; }
-	void acknowledge_fault_clear() { fault_clear_req_ = false; }
+	[[nodiscard]] bool enable_requested() const
+	{
+		return enable_req_;
+	}
+	[[nodiscard]] bool disable_requested() const
+	{
+		return disable_req_;
+	}
+	[[nodiscard]] bool fault_clear_requested() const
+	{
+		return fault_clear_req_;
+	}
+	void acknowledge_fault_clear()
+	{
+		fault_clear_req_ = false;
+	}
 
 	void clear_requests()
 	{
@@ -142,5 +163,5 @@ protected:
 	bool fault_clear_req_ = false;
 };
 
-}  // namespace unistackbot_statemachine
-#endif  // UNISTACKBOT_STATEMACHINE__NODE_SAFETY_HPP_
+} // namespace unistackbot_statemachine
+#endif // UNISTACKBOT_STATEMACHINE__NODE_SAFETY_HPP_

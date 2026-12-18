@@ -1,6 +1,5 @@
-#include "unistackbot_statemachine/board_chassis_safety.hpp"
-
 #include "unistackbot_protocol/board_protocol.hpp"
+#include "unistackbot_statemachine/board_chassis_safety.hpp"
 
 namespace unistackbot_statemachine
 {
@@ -15,7 +14,7 @@ void BoardChassisSafety::update(const unistackbot_protocol::NodeFeedback & fb)
 	}
 	if (state_ == NeutralState::kFault)
 	{
-		return;   // FAULT 粘性: 唯一出口 = 复位事务后的 confirm_fault_cleared (住总线层)
+		return; // FAULT 粘性: 唯一出口 = 复位事务后的 confirm_fault_cleared (住总线层)
 	}
 	if (fb.timeout_triggered)
 	{
@@ -34,14 +33,14 @@ unistackbot_protocol::NodeCommand BoardChassisSafety::enable_command() const
 	unistackbot_protocol::NodeCommand cmd;
 	cmd.mode = unistackbot_protocol::NodeMode::kRun;
 	cmd.watchdog_enable = true;
-	cmd.position = last_fb_.position;   // 锚定实测位 (使能不产生运动)
+	cmd.position = last_fb_.position; // 锚定实测位 (使能不产生运动)
 	return cmd;
 }
 
 unistackbot_protocol::NodeCommand BoardChassisSafety::disable_command() const
 {
 	unistackbot_protocol::NodeCommand cmd;
-	cmd.mode = unistackbot_protocol::NodeMode::kStop;   // bus4 无位置保持证据: 零占位 (板侧行为待现场)
+	cmd.mode = unistackbot_protocol::NodeMode::kStop; // bus4 无位置保持证据: 零占位 (板侧行为待现场)
 	return cmd;
 }
 
@@ -55,4 +54,4 @@ unistackbot_protocol::NodeCommand BoardChassisSafety::idle_command() const
 	return disable_command();
 }
 
-}  // namespace unistackbot_statemachine
+} // namespace unistackbot_statemachine

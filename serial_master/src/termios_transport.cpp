@@ -20,16 +20,16 @@ namespace
 {
 
 // ── kernel ABI 手工复刻 (值来源 asm-generic/termbits.h, 布局稳定) ──
-constexpr unsigned int kIoctlTCGETS2 = 0x802C542Au;   // _IOR('T', 0x2A, struct termios2)
-constexpr unsigned int kIoctlTCSETS2 = 0x402C542Bu;   // _IOW('T', 0x2B, struct termios2)
-constexpr unsigned int kCbaudMask = 0x100F;           // CBAUD(0x100F incl BOTHER 位)
-constexpr unsigned int kBother = 0x1000;              // BOTHER
+constexpr unsigned int kIoctlTCGETS2 = 0x802C542Au; // _IOR('T', 0x2A, struct termios2)
+constexpr unsigned int kIoctlTCSETS2 = 0x402C542Bu; // _IOW('T', 0x2B, struct termios2)
+constexpr unsigned int kCbaudMask = 0x100F;         // CBAUD(0x100F incl BOTHER 位)
+constexpr unsigned int kBother = 0x1000;            // BOTHER
 
 // glibc <termios.h> 与 <linux/termios.h> 都定义 termios 结构——后者用到的
 // TCGETS/TCSETS 系宏会撞 glibc 版本。这里只借用 termios2 + BOTHER + TCSETS2。
 // (若工具链报重定义, 用 #undef 防线在本翻译单元内隔离。)
 
-[[nodiscard]] bool configureRaw8N1(int fd, std::string &err)
+[[nodiscard]] bool configureRaw8N1(int fd, std::string & err)
 {
 	termios tio{};
 	if (tcgetattr(fd, &tio) != 0)
@@ -37,8 +37,8 @@ constexpr unsigned int kBother = 0x1000;              // BOTHER
 		err = std::string("tcgetattr: ") + std::strerror(errno);
 		return false;
 	}
-	cfmakeraw(&tio);                       // raw: 无行处理/无流控/无回显
-	tio.c_cflag |= static_cast<tcflag_t>(CS8) | CLOCAL | CREAD;   // 8N1
+	cfmakeraw(&tio);                                            // raw: 无行处理/无流控/无回显
+	tio.c_cflag |= static_cast<tcflag_t>(CS8) | CLOCAL | CREAD; // 8N1
 	tio.c_cflag &= static_cast<tcflag_t>(~(PARENB | CSTOPB | CRTSCTS));
 	tio.c_cc[VMIN] = 0;
 	tio.c_cc[VTIME] = 0;
@@ -64,7 +64,7 @@ struct LocalTermios2
 	unsigned int c_ospeed;
 };
 
-[[nodiscard]] bool setCustomBaud(int fd, int baudrate, std::string &err)
+[[nodiscard]] bool setCustomBaud(int fd, int baudrate, std::string & err)
 {
 	// termios2 + BOTHER: 任意速率 (6M 等不在标准 B 常量表)
 	LocalTermios2 tio2{};
@@ -86,9 +86,9 @@ struct LocalTermios2
 	return true;
 }
 
-}  // namespace
+} // namespace
 
-std::unique_ptr<TermiosTransport> TermiosTransport::open(const std::string &device, int baudrate, std::string &err)
+std::unique_ptr<TermiosTransport> TermiosTransport::open(const std::string & device, int baudrate, std::string & err)
 {
 	if (device.empty() || baudrate <= 0)
 	{
@@ -108,7 +108,8 @@ std::unique_ptr<TermiosTransport> TermiosTransport::open(const std::string &devi
 		::close(fd);
 		return nullptr;
 	}
-	auto t = std::unique_ptr<TermiosTransport>(new TermiosTransport());
+	// Private constructor is accessible only inside the factory.
+	std::unique_ptr<TermiosTransport> t(new TermiosTransport());
 	t->fd_ = fd;
 	if (!configureRaw8N1(fd, err) || !setCustomBaud(fd, baudrate, err))
 	{
@@ -126,7 +127,7 @@ TermiosTransport::~TermiosTransport()
 	close();
 }
 
-ssize_t TermiosTransport::read(std::uint8_t *buf, std::size_t cap)
+ssize_t TermiosTransport::read(std::uint8_t * buf, std::size_t cap)
 {
 	if (fd_ < 0)
 	{
@@ -135,12 +136,12 @@ ssize_t TermiosTransport::read(std::uint8_t *buf, std::size_t cap)
 	const ssize_t n = ::read(fd_, buf, cap);
 	if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
 	{
-		return 0;   // 非阻塞无数据
+		return 0; // 非阻塞无数据
 	}
 	return n;
 }
 
-ssize_t TermiosTransport::write(const std::uint8_t *buf, std::size_t n)
+ssize_t TermiosTransport::write(const std::uint8_t * buf, std::size_t n)
 {
 	if (fd_ < 0)
 	{
@@ -172,4 +173,4 @@ void TermiosTransport::close()
 	}
 }
 
-}  // namespace unistackbot_serial
+} // namespace unistackbot_serial

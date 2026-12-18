@@ -6,8 +6,8 @@ namespace unistackbot_protocol
 ResponseFrameBits FakeBoard::process(const ControlFrameBits & cmd)
 {
 	ResponseFrameBits rsp{};
-	rsp.ts = cmd.ts;   // ts 回显 (HAL 侧按序号对账)
-	rsp.id = response_id_;   // V2: 运行回包 id = 0x02 (capture 真板实录; encodeResponse 的 0x01 落章会被覆写, V1 测试无感)
+	rsp.ts = cmd.ts;       // ts 回显 (HAL 侧按序号对账)
+	rsp.id = response_id_; // V2: 运行回包 id = 0x02 (capture 真板实录; encodeResponse 的 0x01 落章会被覆写, V1 测试无感)
 
 	// 臂/头 (bus[0..2]): 命令回声 —— tar→cur, 模式/使能/心跳如实回;
 	// status = 总线 ctrl_word 回显 (0x72 补充字帧/模式字帧/运行帧 → 主站模式确认扫描消费)
@@ -38,9 +38,18 @@ ResponseFrameBits FakeBoard::process(const ControlFrameBits & cmd)
 		s.cur_vel = static_cast<int32_t>(1000 + i);
 		s.cur_pos = static_cast<int32_t>(5000 + static_cast<int>(i) * 100);
 		s.cur_tor = static_cast<int16_t>(i);
-		s.status = catastrophe_
-			? kCtrlWordCatastrophe
-			: (cmd.bus_chassis.ctrl_word != 0x00 ? cmd.bus_chassis.ctrl_word : kCtrlWordPdMit);
+		if (catastrophe_)
+		{
+			s.status = kCtrlWordCatastrophe;
+		}
+		else if (cmd.bus_chassis.ctrl_word != 0x00)
+		{
+			s.status = cmd.bus_chassis.ctrl_word;
+		}
+		else
+		{
+			s.status = kCtrlWordPdMit;
+		}
 		s.error = 0;
 	}
 
@@ -48,4 +57,4 @@ ResponseFrameBits FakeBoard::process(const ControlFrameBits & cmd)
 	return rsp;
 }
 
-}  // namespace unistackbot_protocol
+} // namespace unistackbot_protocol

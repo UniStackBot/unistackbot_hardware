@@ -20,12 +20,12 @@
  * 位域前提声明: vendored 结构体布局依赖小端 + gcc 位域分配规则, 与板固件/原 HAL 同族
  * 编译目标 (x86/AArch64 gcc) 一致——static_assert 锁全族尺寸, 黄金测试字节级对拍。
  */
+#include "unistackbot_protocol/protocol_core.hpp" // NodeCommand/NodeFeedback (中立词汇)
+
 #include <cstdint>
 #include <cstring>
 #include <string>
 #include <vector>
-
-#include "unistackbot_protocol/protocol_core.hpp"   // NodeCommand/NodeFeedback (中立词汇)
 
 namespace unistackbot_protocol
 {
@@ -36,20 +36,20 @@ inline constexpr size_t kResponseFrameSize = 474;
 inline constexpr uint8_t kControlFrameId = 0x02;
 inline constexpr uint8_t kResponseFrameId = 0x01;
 inline constexpr uint8_t kQueryFrameId = 0x00;
-inline constexpr size_t kArmBusCount = 3;          // 臂×2 + 头 (bus[0..2])
-inline constexpr size_t kArmMotorsPerBus = 8;      // _BusCmd/_BusState 每总线 8 电机
-inline constexpr size_t kChassisMotorCount = 10;   // 底盘 10 电机 (4 舵 + 4 驱 + 备)
-inline constexpr size_t kChassisCmdOffset = 197;   // Control 内 bus_chassis 起始 (2 + 3×65)
+inline constexpr size_t kArmBusCount = 3;        // 臂×2 + 头 (bus[0..2])
+inline constexpr size_t kArmMotorsPerBus = 8;    // _BusCmd/_BusState 每总线 8 电机
+inline constexpr size_t kChassisMotorCount = 10; // 底盘 10 电机 (4 舵 + 4 驱 + 备)
+inline constexpr size_t kChassisCmdOffset = 197; // Control 内 bus_chassis 起始 (2 + 3×65)
 inline constexpr size_t kChassisCmdMotorBase = 198;
 inline constexpr size_t kChassisStateOffset = 290; // Response 内 bus_chassis 起始 (2 + 3×96)
 
 // ---- 控制模式字 (ctrl_word / status 共用语义, protocol.h 原注释) ----
-inline constexpr uint8_t kCtrlWordQuery = 0x0;     // 获取数据
-inline constexpr uint8_t kCtrlWordReset = 0x1;     // 复位
-inline constexpr uint8_t kCtrlWordPdMit = 0x3;     // PD/MIT 控制
-inline constexpr uint8_t kCtrlWordPcl = 0x4;       // PCL (夹爪)
-inline constexpr uint8_t kCtrlWordAdrc = 0x5;      // ADRC
-inline constexpr uint8_t kCtrlWordSpeedPi = 0x6;   // 速度 PI (底盘)
+inline constexpr uint8_t kCtrlWordQuery = 0x0;        // 获取数据
+inline constexpr uint8_t kCtrlWordReset = 0x1;        // 复位
+inline constexpr uint8_t kCtrlWordPdMit = 0x3;        // PD/MIT 控制
+inline constexpr uint8_t kCtrlWordPcl = 0x4;          // PCL (夹爪)
+inline constexpr uint8_t kCtrlWordAdrc = 0x5;         // ADRC
+inline constexpr uint8_t kCtrlWordSpeedPi = 0x6;      // 速度 PI (底盘)
 inline constexpr uint8_t kCtrlWordCatastrophe = 0x7E; // 灾难性故障
 
 #pragma pack(push, 1)
@@ -67,11 +67,11 @@ static_assert(sizeof(MotorCmdBits) == 8, "MotorCmdBits size");
 
 struct MotorStateBits
 {
-	uint8_t status : 8;      // 同 ctrl_word 语义 (0x3=PD/MIT ...)
+	uint8_t status : 8; // 同 ctrl_word 语义 (0x3=PD/MIT ...)
 	uint8_t res : 4;
 	uint8_t heart_beat : 1;
 	uint8_t enable : 1;
-	uint8_t error : 8;       // 位掩码: 1 模式无效 2 过压 4 欠压 8 过速 16 过温 32 过流 255 掉线
+	uint8_t error : 8; // 位掩码: 1 模式无效 2 过压 4 欠压 8 过速 16 过温 32 过流 255 掉线
 	int8_t temp : 8;
 	int16_t cur_tor : 12;
 	int16_t cur_vel : 15;
@@ -81,7 +81,12 @@ static_assert(sizeof(MotorStateBits) == 9, "MotorStateBits size");
 
 struct WrenchBits
 {
-	float fx, fy, fz, mx, my, mz;
+	float fx;
+	float fy;
+	float fz;
+	float mx;
+	float my;
+	float mz;
 };
 static_assert(sizeof(WrenchBits) == 24, "WrenchBits size");
 
@@ -136,7 +141,7 @@ static_assert(sizeof(PclParamBits) == 8, "PclParamBits size");
 
 struct BusPclBits
 {
-	std::uint8_t ctrl_word;   // 0x72
+	std::uint8_t ctrl_word; // 0x72
 	PclParamBits motor[kArmMotorsPerBus];
 };
 static_assert(sizeof(BusPclBits) == 65, "BusPclBits size");
@@ -174,11 +179,11 @@ inline constexpr double kBoardScale = 1000.0;
 // bus4 槽 0/3 的 RX 硬编码反号显式建为 rx_extra_sign, 不并入 direction 破坏 TX 对称)。
 enum class SlotKind : std::uint8_t
 {
-	kUnused = 0,   // 空槽: 帧内占位零载荷 (物理 10 槽定长布局保留)
-	kArmHead,      // bus[0..2]: rad / rad/s
-	kWheelDrive,   // bus4 槽 0-3 (关节输出端): rad / rad/s
-	kSteer,        // bus4 槽 4-7 (转向): rad / rad/s
-	kLift,         // bus4 槽 8 (丝杆升降): m / m/s
+	kUnused = 0, // 空槽: 帧内占位零载荷 (物理 10 槽定长布局保留)
+	kArmHead,    // bus[0..2]: rad / rad/s
+	kWheelDrive, // bus4 槽 0-3 (关节输出端): rad / rad/s
+	kSteer,      // bus4 槽 4-7 (转向): rad / rad/s
+	kLift,       // bus4 槽 8 (丝杆升降): m / m/s
 };
 
 struct SlotConv
@@ -209,12 +214,10 @@ struct BoardLayout
 
 // TX 公式族 (物理→raw; 位摆放 int16(x×2)>>1 逐位复刻 HAL, 含越界截断语义)
 // scale: kArmHead pos 0.0004/vel 0.001; 底盘 pos 0.0002/vel 0.003; kLift pos 0.00004/vel 0.0001
-[[nodiscard]] bool slotEncodeCommand(const SlotConv & slot, double position, double speed,
-	std::int16_t & raw_pos, std::int16_t & raw_vel);
+[[nodiscard]] bool slotEncodeCommand(const SlotConv & slot, double position, double speed, std::int16_t & raw_pos, std::int16_t & raw_vel);
 // RX 公式族 (raw→物理; lift: pos=cur_pos×10/1000/65536×(−1)+0.5 [无 direction], vel=cur_vel×10/1000/(4096×256);
 // tau: 臂=cur_tor×0.2×dir / 底盘=cur_tor×dir(×rx_extra_sign) / lift=cur_tor×dir —— 源码 :484-505 全族)
-[[nodiscard]] bool slotDecodeFeedback(const SlotConv & slot, std::int32_t cur_pos, std::int32_t cur_vel,
-	std::int16_t cur_tor, double & position, double & speed, double & tau);
+[[nodiscard]] bool slotDecodeFeedback(const SlotConv & slot, std::int32_t cur_pos, std::int32_t cur_vel, std::int16_t cur_tor, double & position, double & speed, double & tau);
 
 // 运行帧 V2: cmds[节点序] + 槽位表 + **每总线 ctrl_word[4]** (按通道模式, 执行单 §11.3——
 // 双臂 PCL 与 bus4 各自定值, 不统一)。禁用槽 (mode 非 kRun/kEnable 或 kind kUnused):
@@ -224,8 +227,7 @@ struct BoardLayout
 // ——零化帧 = 查询形态, 携带使能/载荷的查询帧无 HAL 佐证, 帧面拒绝 (运动门控主责在主站)。
 // 布局须过 validateBoardLayout (入口内部强制, 失败整帧拒收——不信任调用方自律)。
 // 事务性: 全部校验先行, 失败时 out 不写任何字节。
-[[nodiscard]] bool encodeBoardControlV2(const NodeCommand * cmds, std::size_t n, const BoardLayout & layout,
-	const std::uint8_t ctrl_word[4], std::uint8_t * out, std::size_t cap);
+[[nodiscard]] bool encodeBoardControlV2(const NodeCommand * cmds, std::size_t n, const BoardLayout & layout, const std::uint8_t ctrl_word[4], std::uint8_t * out, std::size_t cap);
 
 // 运行反馈 V2: **期望 id 参数化** (执行单 §11.4——运行反馈/查询/模式应答各自声明,
 // 不统一 0x02 也不无条件放行未知 id; 运行路径用 kRunResponseId, 真板实录值)。
@@ -233,31 +235,27 @@ struct BoardLayout
 // 任何失败不修改 fbs、不发布部分快照 (刷新反馈时刻的裁决归调用方/主站)。
 // kUnused 空槽 (§12.1-2): 不读帧内任何字节, 输出**确定的未配置态** (全零 + kStop)
 // ——不镜像默认地址 (0,0) 上真实电机的 status/error/enable。
-inline constexpr std::uint8_t kRunResponseId = 0x02;   // capture.txt 真板回包 id (S0B 证据)
-[[nodiscard]] bool decodeBoardResponseV2(const std::uint8_t * buf, std::size_t len, const BoardLayout & layout,
-	std::uint8_t expected_id, NodeFeedback * fbs, std::size_t n);
+inline constexpr std::uint8_t kRunResponseId = 0x02; // capture.txt 真板回包 id (S0B 证据)
+[[nodiscard]] bool decodeBoardResponseV2(const std::uint8_t * buf, std::size_t len, const BoardLayout & layout, std::uint8_t expected_id, NodeFeedback * fbs, std::size_t n);
 
 // PCL 补充字帧 (PCLConfg 278B, 目标总线 ctrl_word=0x72): limit_tor/Ki ×10 定标 (源码 :292-293);
 // 其余总线 ctrl_word=0x00 零载荷。确认条件: 回包该总线 motor.status==0x72 (状态机批次消费)。
 struct PclParam
 {
 	bool enable{false};
-	double limit_tor{0.0};   // N·m (vendor)
-	double ki{0.0};          // vendor
+	double limit_tor{0.0}; // N·m (vendor)
+	double ki{0.0};        // vendor
 };
-[[nodiscard]] bool encodePclConfigFrame(std::uint8_t target_bus, const PclParam per_motor[kArmMotorsPerBus],
-	std::uint8_t * out, std::size_t cap);
+[[nodiscard]] bool encodePclConfigFrame(std::uint8_t target_bus, const PclParam per_motor[kArmMotorsPerBus], std::uint8_t * out, std::size_t cap);
 
 // 命令: n 个中立 NodeCommand (槽序 = 节点表序, n≤kArmBusCount×kArmMotorsPerBus)
 // → 278B Control 帧。mode: kRun/kEnable→enable=1, 其余→0; 非有限值拒收。
 // ctrl_word 覆盖 (默认 PD/MIT): 主站清故障拍发 kCtrlWordReset (0x1, M4 验证)。
-[[nodiscard]] bool encodeBoardControl(const NodeCommand * cmds, std::size_t n,
-	std::uint8_t * out, std::size_t cap, std::uint8_t ctrl_word = kCtrlWordPdMit);
+[[nodiscard]] bool encodeBoardControl(const NodeCommand * cmds, std::size_t n, std::uint8_t * out, std::size_t cap, std::uint8_t ctrl_word = kCtrlWordPdMit);
 
 // 反馈: 474B Response 帧 → n 个 NodeFeedback (node_id=槽序)。
 // state_raw 打包 = (enable<<8)|status (BoardSafety 消费); error_raw = 错误位掩码原样。
-[[nodiscard]] bool decodeBoardResponse(const std::uint8_t * buf, std::size_t len,
-	NodeFeedback * fbs, std::size_t n);
+[[nodiscard]] bool decodeBoardResponse(const std::uint8_t * buf, std::size_t len, NodeFeedback * fbs, std::size_t n);
 
 // ---- 字节级纯函数 (对拍 fake_motor.py 的小端整帧解释; 失败不改 out, 显式错误流) ----
 // 注: 本族只覆盖 Control/Response 两帧; Query (2B, id=0x00) 与 HAL main tip 的
@@ -277,5 +275,5 @@ struct PclParam
 [[nodiscard]] const MotorCmdBits * chassisCmdMotor(const ControlFrameBits & f, size_t i);
 [[nodiscard]] const MotorStateChassisBits * chassisStateMotor(const ResponseFrameBits & f, size_t i);
 
-}  // namespace unistackbot_protocol
-#endif  // UNISTACKBOT_PROTOCOL__BOARD_PROTOCOL_HPP_
+} // namespace unistackbot_protocol
+#endif // UNISTACKBOT_PROTOCOL__BOARD_PROTOCOL_HPP_

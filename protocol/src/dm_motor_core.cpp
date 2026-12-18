@@ -32,7 +32,7 @@ namespace
 }
 
 // 特殊命令帧: FF×7 + cmd (使能 FC / 失能 FD / 清故障 FB)
-[[nodiscard]] std::size_t packSpecial(std::uint8_t *buf, std::uint8_t cmd)
+[[nodiscard]] std::size_t packSpecial(std::uint8_t * buf, std::uint8_t cmd)
 {
 	for (std::size_t i = 0; i < 7; ++i)
 	{
@@ -42,7 +42,7 @@ namespace
 	return dm_motor::kFrameLen;
 }
 
-}  // namespace
+} // namespace
 
 namespace dm_motor
 {
@@ -55,11 +55,15 @@ LimitParam limits(DmMotorType type)
 		return {12.5, 30.0, 10.0};
 	case DmMotorType::kDm4340:
 		return {12.5, 8.0, 28.0};
+
+	default:
+		// No action for unhandled values.
+		break;
 	}
-	return {0.0, 0.0, 0.0};   // 不可达 (枚举全覆盖); 保险返回非法量程
+	return {0.0, 0.0, 0.0}; // 不可达 (枚举全覆盖); 保险返回非法量程
 }
 
-std::size_t encodeFrame(std::uint8_t *buf, std::size_t cap, const NodeCommand &cmd, std::uint8_t /*node_id*/, double ratio, DmMotorType type)
+std::size_t encodeFrame(std::uint8_t * buf, std::size_t cap, const NodeCommand & cmd, std::uint8_t /*node_id*/, double ratio, DmMotorType type)
 {
 	if (buf == nullptr || cap < kFrameLen || ratio != 1.0 || (type != DmMotorType::kDm4310 && type != DmMotorType::kDm4340))
 	{
@@ -74,7 +78,7 @@ std::size_t encodeFrame(std::uint8_t *buf, std::size_t cap, const NodeCommand &c
 	case NodeMode::kClear:
 		return packSpecial(buf, 0xFBu);
 	case NodeMode::kRun:
-		break;   // MIT 帧在 switch 外装配 (字段多)
+		break; // MIT 帧在 switch 外装配 (字段多)
 	default:
 		return 0;
 	}
@@ -84,8 +88,8 @@ std::size_t encodeFrame(std::uint8_t *buf, std::size_t cap, const NodeCommand &c
 		return 0;
 	}
 	/*
-	 kd=0 手册明示禁止 (位置控制震荡/失控, damiao_protocol.md §4.1) —— 协议知识住协议
-	 (2026-10-27 裁决); kRun 且 kp>0 时 kd 必须为正 (纯力矩前馈 tau-only 帧 kp=kd=0 合法)
+	kd=0 手册明示禁止 (位置控制震荡/失控, damiao_protocol.md §4.1) —— 协议知识住协议
+	(2026-10-27 裁决); kRun 且 kp>0 时 kd 必须为正 (纯力矩前馈 tau-only 帧 kp=kd=0 合法)
 	*/
 	if (cmd.mode == NodeMode::kRun && cmd.kp > 0.0 && cmd.kd <= 0.0)
 	{
@@ -116,7 +120,7 @@ std::size_t encodeFrame(std::uint8_t *buf, std::size_t cap, const NodeCommand &c
 	return kFrameLen;
 }
 
-bool decodeFrame(const std::uint8_t *frame, std::size_t len, NodeFeedback &fb, double ratio, DmMotorType type)
+bool decodeFrame(const std::uint8_t * frame, std::size_t len, NodeFeedback & fb, double ratio, DmMotorType type)
 {
 	if (frame == nullptr || len != kFrameLen || ratio != 1.0 || (type != DmMotorType::kDm4310 && type != DmMotorType::kDm4340))
 	{
@@ -131,17 +135,17 @@ bool decodeFrame(const std::uint8_t *frame, std::size_t len, NodeFeedback &fb, d
 	fb.position = uintToDouble(q_u, -lim.pmax, lim.pmax, 16);
 	fb.speed = uintToDouble(dq_u, -lim.vmax, lim.vmax, 12);
 	fb.tau = uintToDouble(tau_u, -lim.tmax, lim.tmax, 12);
-	fb.temp_driver = static_cast<std::int8_t>(frame[6]);    // T_MOS 直读℃
-	fb.temp_winding = static_cast<std::uint8_t>(frame[7]);  // T_Rotor 直读℃
-	fb.error_raw = static_cast<std::uint32_t>((d0 >> 4) & 0x0Fu);   // ERR 半字节 (0/1/3-5/8-E)
-	fb.state_raw = d0;   // D0 原样 (ID|ERR 细分格层全信息)
-	fb.mode = NodeMode::kStop;   // 协议无模式反馈, 保持默认 (状态信息在 error_raw)
-	fb.voltage = 0.0;            // 协议无电压反馈
-	fb.timeout_triggered = false;   // 看门狗触发表现为 ERR=D (通讯丢失) → FAULT, 无独立位
+	fb.temp_driver = static_cast<std::int8_t>(frame[6]);          // T_MOS 直读℃
+	fb.temp_winding = static_cast<std::uint8_t>(frame[7]);        // T_Rotor 直读℃
+	fb.error_raw = static_cast<std::uint32_t>((d0 >> 4) & 0x0Fu); // ERR 半字节 (0/1/3-5/8-E)
+	fb.state_raw = d0;                                            // D0 原样 (ID|ERR 细分格层全信息)
+	fb.mode = NodeMode::kStop;                                    // 协议无模式反馈, 保持默认 (状态信息在 error_raw)
+	fb.voltage = 0.0;                                             // 协议无电压反馈
+	fb.timeout_triggered = false;                                 // 看门狗触发表现为 ERR=D (通讯丢失) → FAULT, 无独立位
 	return true;
 }
 
-bool unpackCommand(const std::uint8_t *frame, std::size_t len, NodeCommand &cmd, double ratio, DmMotorType type)
+bool unpackCommand(const std::uint8_t * frame, std::size_t len, NodeCommand & cmd, double ratio, DmMotorType type)
 {
 	if (frame == nullptr || len != kFrameLen || ratio != 1.0 || (type != DmMotorType::kDm4310 && type != DmMotorType::kDm4340))
 	{
@@ -170,14 +174,24 @@ bool unpackCommand(const std::uint8_t *frame, std::size_t len, NodeCommand &cmd,
 			// 与 MIT 顶格的碰撞消解: byte0=q 高字节 = FF 要求 q ≥ pmax−1LSB, 且
 			// byte7 作为 tau 低字节 = FC/FD/FB 要求 tau 接近 ±tmax——同时满足时
 			// 按协议嗅探优先 (与厂商 SDK 行为一致: 特殊命令是显式意图)
-			cmd.mode = frame[7] == 0xFCu ? NodeMode::kEnable :
-				(frame[7] == 0xFDu ? NodeMode::kStop : NodeMode::kClear);
+			if (frame[7] == 0xFCu)
+			{
+				cmd.mode = NodeMode::kEnable;
+			}
+			else if (frame[7] == 0xFDu)
+			{
+				cmd.mode = NodeMode::kStop;
+			}
+			else
+			{
+				cmd.mode = NodeMode::kClear;
+			}
 			return true;
 		case 0xFFu:
 			// 全 FF = MIT 顶格 (q+,dq+,kp,kd,tau 全饱和)——按 MIT 解
 			break;
 		default:
-			return false;   // 未知特殊命令 (0x33/0x55/0xAA/0xFE 暂缓范围外)
+			return false; // 未知特殊命令 (0x33/0x55/0xAA/0xFE 暂缓范围外)
 		}
 	}
 	// MIT 帧解位拼接 (encodeFrame 位序对偶)
@@ -196,7 +210,7 @@ bool unpackCommand(const std::uint8_t *frame, std::size_t len, NodeCommand &cmd,
 	return true;
 }
 
-std::size_t packFeedback(std::uint8_t *buf, std::size_t cap, const NodeFeedback &fb, double ratio, DmMotorType type)
+std::size_t packFeedback(std::uint8_t * buf, std::size_t cap, const NodeFeedback & fb, double ratio, DmMotorType type)
 {
 	if (buf == nullptr || cap < kFrameLen || ratio != 1.0 || (type != DmMotorType::kDm4310 && type != DmMotorType::kDm4340))
 	{
@@ -223,9 +237,11 @@ std::size_t packFeedback(std::uint8_t *buf, std::size_t cap, const NodeFeedback 
 	return kFrameLen;
 }
 
-}  // namespace dm_motor
+} // namespace dm_motor
 
-DmMotorCore::DmMotorCore(dm_motor::DmMotorType type) : type_(type) {}
+DmMotorCore::DmMotorCore(dm_motor::DmMotorType type) : type_(type)
+{
+}
 
 FrameSpec DmMotorCore::framespec() const
 {
@@ -236,14 +252,14 @@ FrameSpec DmMotorCore::framespec() const
 	return spec;
 }
 
-std::size_t DmMotorCore::encode(std::uint8_t *buf, std::size_t cap, const NodeCommand &cmd, std::uint8_t node_id, double ratio) const
+std::size_t DmMotorCore::encode(std::uint8_t * buf, std::size_t cap, const NodeCommand & cmd, std::uint8_t node_id, double ratio) const
 {
 	return dm_motor::encodeFrame(buf, cap, cmd, node_id, ratio, type_);
 }
 
-bool DmMotorCore::decode(const std::uint8_t *frame, std::size_t len, NodeFeedback &fb, double ratio) const
+bool DmMotorCore::decode(const std::uint8_t * frame, std::size_t len, NodeFeedback & fb, double ratio) const
 {
 	return dm_motor::decodeFrame(frame, len, fb, ratio, type_);
 }
 
-}  // namespace unistackbot_protocol
+} // namespace unistackbot_protocol

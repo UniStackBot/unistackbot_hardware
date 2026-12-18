@@ -11,10 +11,10 @@
  * 底盘假数据规则 = 实录 golden (example_run_frames.md §2):
  *   电机 i (0..9): cur_vel=1000+i, cur_pos=5000+i*100, cur_tor=i, status=3(PD/MIT), error=0
  */
+#include "board_protocol.hpp"
+
 #include <cstdint>
 #include <stddef.h>
-
-#include "board_protocol.hpp"
 
 namespace unistackbot_protocol
 {
@@ -26,15 +26,24 @@ public:
 	[[nodiscard]] ResponseFrameBits process(const ControlFrameBits & cmd);
 
 	// 处理帧计数 (观测用)
-	[[nodiscard]] uint64_t framesHandled() const { return frames_; }
+	[[nodiscard]] uint64_t framesHandled() const
+	{
+		return frames_;
+	}
 
 	// 灾难注入旋钮 (2026-11-02): true = 全部 motor status 强制 0x7E (板硬急停仿真,
 	// BoardSafety kFault 映射的注入测试口)
-	void setCatastrophe(bool on) { catastrophe_ = on; }
+	void setCatastrophe(bool on)
+	{
+		catastrophe_ = on;
+	}
 
 	// 回包 id (V2 2026-11-04): 默认 kRunResponseId=0x02 (capture 真板实录——run 帧应答);
 	// process() 落进 rsp.id, daemon 原样发出。encodeResponse 会强制 0x01 (V1 落章), 不受影响。
-	void setResponseId(uint8_t id) { response_id_ = id; }
+	void setResponseId(uint8_t id)
+	{
+		response_id_ = id;
+	}
 
 private:
 	uint64_t frames_{0};
@@ -42,5 +51,5 @@ private:
 	uint8_t response_id_{kRunResponseId};
 };
 
-}  // namespace unistackbot_protocol
-#endif  // UNISTACKBOT_UDP_BOARD__FAKE_BOARD_HPP_
+} // namespace unistackbot_protocol
+#endif // UNISTACKBOT_UDP_BOARD__FAKE_BOARD_HPP_

@@ -1,26 +1,48 @@
-#include "unistackbot_udp_board/board_assembly.hpp"
-#include <cstdlib>
-#include <algorithm>
-#include <map>
-#include <yaml-cpp/yaml.h>
 #include "unistackbot_bus/master_factory.hpp"
-namespace unistackbot_udp_board {
-JointSlot parseJointSlot(const std::unordered_map<std::string, std::string> & params) {
+#include "unistackbot_udp_board/board_assembly.hpp"
+
+#include <algorithm>
+#include <cstdlib>
+#include <map>
+
+#include <yaml-cpp/yaml.h>
+namespace unistackbot_udp_board
+{
+JointSlot parseJointSlot(const std::unordered_map<std::string, std::string> & params)
+{
 	JointSlot js;
 	js.slot.kind = unistackbot_protocol::SlotKind::kUnused;
 	js.statemachine = "udp_board";
 	auto kind = params.find("slot_kind");
-	if (kind == params.end()) return js;
-	if (kind->second == "arm_head") js.slot.kind = unistackbot_protocol::SlotKind::kArmHead;
-	else if (kind->second == "wheel_drive") js.slot.kind = unistackbot_protocol::SlotKind::kWheelDrive;
-	else if (kind->second == "steer") js.slot.kind = unistackbot_protocol::SlotKind::kSteer;
-	else if (kind->second == "lift") js.slot.kind = unistackbot_protocol::SlotKind::kLift;
-	else return js;
-	js.statemachine = (js.slot.kind == unistackbot_protocol::SlotKind::kWheelDrive ||
-		js.slot.kind == unistackbot_protocol::SlotKind::kSteer ||
-		js.slot.kind == unistackbot_protocol::SlotKind::kLift)
-		? "udp_board_chassis" : "udp_board";
-	auto get = [&](const char * k, const char * d) {
+	if (kind == params.end())
+	{
+		return js;
+	}
+	if (kind->second == "arm_head")
+	{
+		js.slot.kind = unistackbot_protocol::SlotKind::kArmHead;
+	}
+	else if (kind->second == "wheel_drive")
+	{
+		js.slot.kind = unistackbot_protocol::SlotKind::kWheelDrive;
+	}
+	else if (kind->second == "steer")
+	{
+		js.slot.kind = unistackbot_protocol::SlotKind::kSteer;
+	}
+	else if (kind->second == "lift")
+	{
+		js.slot.kind = unistackbot_protocol::SlotKind::kLift;
+	}
+	else
+	{
+		return js;
+	}
+	js.statemachine = (js.slot.kind == unistackbot_protocol::SlotKind::kWheelDrive || js.slot.kind == unistackbot_protocol::SlotKind::kSteer || js.slot.kind == unistackbot_protocol::SlotKind::kLift)
+		? "udp_board_chassis"
+		: "udp_board";
+	auto get = [&](const char * k, const char * d)
+	{
 		auto it = params.find(k);
 		return it != params.end() ? it->second.c_str() : d;
 	};
@@ -33,32 +55,48 @@ JointSlot parseJointSlot(const std::unordered_map<std::string, std::string> & pa
 	js.motion = params.count("motion") != 0 && params.at("motion") == "true";
 	return js;
 }
-BoardAssembly parseBoardParams(const std::unordered_map<std::string, std::string> & params) {
+BoardAssembly parseBoardParams(const std::unordered_map<std::string, std::string> & params)
+{
 	BoardAssembly ba;
 	auto it = params.find("board_ctrl_words");
-	if (it != params.end()) {
+	if (it != params.end())
+	{
 		const std::string & ws = it->second;
-		std::size_t b = 0, start = 0;
-		while (b < 4 && start <= ws.size()) {
+		std::size_t b = 0;
+		std::size_t start = 0;
+		while (b < 4 && start <= ws.size())
+		{
 			auto comma = ws.find(',', start);
-			ba.ctrl_words[b] = static_cast<std::uint8_t>(
-				std::strtoul(ws.substr(start, comma == std::string::npos ? std::string::npos : comma - start).c_str(), nullptr, 0));
+			ba.ctrl_words[b] = static_cast<std::uint8_t>(std::strtoul(ws.substr(start, comma == std::string::npos ? std::string::npos : comma - start).c_str(), nullptr, 0));
 			++b;
-			if (comma == std::string::npos) break;
+			if (comma == std::string::npos)
+			{
+				break;
+			}
 			start = comma + 1;
 		}
 	}
 	it = params.find("board_feedback_timeout_s");
-	if (it != params.end()) ba.feedback_timeout_s = std::atof(it->second.c_str());
+	if (it != params.end())
+	{
+		ba.feedback_timeout_s = std::atof(it->second.c_str());
+	}
 	return ba;
 }
 
-bool assembleBoard(const std::vector<JointSlot> & joints,
-	unistackbot_protocol::BoardLayout & layout, std::string & error) {
+bool assembleBoard(const std::vector<JointSlot> & joints, unistackbot_protocol::BoardLayout & layout, std::string & error)
+{
 	layout.slots.clear();
-	for (const auto & js : joints) layout.slots.push_back(js.slot);
+	for (const auto & js : joints)
+	{
+		layout.slots.push_back(js.slot);
+	}
 	std::string why;
-	if (!unistackbot_protocol::validateBoardLayout(layout, &why)) { error = why; return false; }
+	if (!unistackbot_protocol::validateBoardLayout(layout, &why))
+	{
+		error = why;
+		return false;
+	}
 	return true;
 }
 // ── D3-B: 物理整板槽位库存 (board_layout_file) ──
@@ -73,8 +111,7 @@ struct PhysNode
 	unistackbot_udp_board::JointSlot slot;
 };
 
-[[nodiscard]] bool loadBoardLayoutFile(const std::string & path, std::vector<PhysNode> & nodes,
-	std::string & error)
+[[nodiscard]] bool loadBoardLayoutFile(const std::string & path, std::vector<PhysNode> & nodes, std::string & error)
 {
 	YAML::Node doc;
 	try
@@ -112,12 +149,24 @@ struct PhysNode
 		p["slot_kind"] = j["kind"].as<std::string>();
 		p["slot_bus"] = std::to_string(j["bus"].as<int>());
 		p["slot_motor"] = std::to_string(j["motor"].as<int>());
-		if (j["direction"]) { p["slot_direction"] = j["direction"].as<std::string>(); }
-		if (j["rx_extra_sign"]) { p["slot_rx_extra_sign"] = j["rx_extra_sign"].as<std::string>(); }
-		if (j["pcl_kp"]) { p["slot_pcl_kp"] = j["pcl_kp"].as<std::string>(); }
-		if (j["pcl_kd"]) { p["slot_pcl_kd"] = j["pcl_kd"].as<std::string>(); }
-		if (j["bus"].as<int>() < 0 || j["bus"].as<int>() > UINT8_MAX ||
-			j["motor"].as<int>() < 0 || j["motor"].as<int>() > UINT8_MAX) {
+		if (j["direction"])
+		{
+			p["slot_direction"] = j["direction"].as<std::string>();
+		}
+		if (j["rx_extra_sign"])
+		{
+			p["slot_rx_extra_sign"] = j["rx_extra_sign"].as<std::string>();
+		}
+		if (j["pcl_kp"])
+		{
+			p["slot_pcl_kp"] = j["pcl_kp"].as<std::string>();
+		}
+		if (j["pcl_kd"])
+		{
+			p["slot_pcl_kd"] = j["pcl_kd"].as<std::string>();
+		}
+		if (j["bus"].as<int>() < 0 || j["bus"].as<int>() > UINT8_MAX || j["motor"].as<int>() < 0 || j["motor"].as<int>() > UINT8_MAX)
+		{
 			error = "invalid physical slot address: " + n.name;
 			return false;
 		}
@@ -138,11 +187,14 @@ struct PhysNode
 }
 
 // 双源槽位对账: URDF slot param 与库存逐字段相等 (未声明字段跳过——库存为单一来源)
-[[nodiscard]] bool slotParamsMatch(const std::unordered_map<std::string, std::string> & urdf,
-	const unistackbot_protocol::SlotConv & slot, std::string & why)
+[[nodiscard]] bool slotParamsMatch(const std::unordered_map<std::string, std::string> & urdf, const unistackbot_protocol::SlotConv & slot, std::string & why)
 {
 	// 每次调用现算 (static 会固化首次传入的 slot 值——实测所有关节都跟第一个关节比, 装配对账全错)
-	const struct { const char * key; double value; } fields[] = {
+	const struct
+	{
+		const char * key;
+		double value;
+	} fields[] = {
 		{"slot_bus", static_cast<double>(slot.bus)},
 		{"slot_motor", static_cast<double>(slot.motor)},
 		{"slot_direction", slot.direction},
@@ -178,11 +230,9 @@ struct PhysNode
 	}
 	return true;
 }
-}  // namespace
+} // namespace
 
-
-bool configureUdpBoard(const unistackbot_bus::RawBusSpec & raw,
-	unistackbot_bus::ResolvedBusTopology & out, std::string & error)
+bool configureUdpBoard(const unistackbot_bus::RawBusSpec & raw, unistackbot_bus::ResolvedBusTopology & out, std::string & error)
 {
 	using namespace unistackbot_bus;
 	ResolvedBusTopology result;
@@ -192,7 +242,10 @@ bool configureUdpBoard(const unistackbot_bus::RawBusSpec & raw,
 	cfg.protocol = raw.protocol;
 	cfg.statemachine = raw.statemachine;
 	cfg.bus_params = raw.bus_params;
-	if (!configureTiming(cfg, error)) return false;
+	if (!configureTiming(cfg, error))
+	{
+		return false;
+	}
 	cfg.sensors = raw.sensors;
 	const auto board = parseBoardParams(raw.bus_params);
 	std::copy_n(board.ctrl_words, 4, cfg.board_ctrl_word);
@@ -200,18 +253,29 @@ bool configureUdpBoard(const unistackbot_bus::RawBusSpec & raw,
 
 	std::vector<PhysNode> inventory;
 	const auto file = raw.bus_params.find("board_layout_file");
-	if (file != raw.bus_params.end() && !file->second.empty()) {
-		try {
-			if (!loadBoardLayoutFile(file->second, inventory, error)) return false;
-		} catch (const YAML::Exception & e) {
+	if (file != raw.bus_params.end() && !file->second.empty())
+	{
+		try
+		{
+			if (!loadBoardLayoutFile(file->second, inventory, error))
+			{
+				return false;
+			}
+		}
+		catch (const YAML::Exception & e)
+		{
 			error = e.what();
 			return false;
 		}
-	} else {
-		for (const auto & j : raw.joints) {
+	}
+	else
+	{
+		for (const auto & j : raw.joints)
+		{
 			const auto parsed = parseJointSlot(j.params);
 			// Omitted kind retains the legacy unused slot. An explicit typo must fail.
-			if (j.params.count("slot_kind") && parsed.slot.kind == unistackbot_protocol::SlotKind::kUnused) {
+			if (j.params.count("slot_kind") && parsed.slot.kind == unistackbot_protocol::SlotKind::kUnused)
+			{
 				error = "invalid slot_kind: " + j.name;
 				return false;
 			}
@@ -219,10 +283,11 @@ bool configureUdpBoard(const unistackbot_bus::RawBusSpec & raw,
 		}
 	}
 	std::map<std::string, std::size_t> indices;
-	for (const auto & physical : inventory) {
+	for (const auto & physical : inventory)
+	{
 		const auto & slot = physical.slot.slot;
-		if (physical.name.empty() || !indices.emplace(physical.name, cfg.nodes.size()).second ||
-			cfg.nodes.size() > UINT8_MAX) {
+		if (physical.name.empty() || !indices.emplace(physical.name, cfg.nodes.size()).second || cfg.nodes.size() > UINT8_MAX)
+		{
 			error = "invalid physical node or slot_kind: " + physical.name;
 			return false;
 		}
@@ -235,20 +300,25 @@ bool configureUdpBoard(const unistackbot_bus::RawBusSpec & raw,
 		cfg.nodes.push_back(std::move(node));
 		cfg.board_layout.slots.push_back(slot);
 		result.physical_names.push_back(physical.name);
-		result.disabled_policy.push_back(slot.kind == unistackbot_protocol::SlotKind::kArmHead
-			? DisabledHoldPolicy::kHoldPosition : DisabledHoldPolicy::kStop);
+		result.disabled_policy.push_back(slot.kind == unistackbot_protocol::SlotKind::kArmHead ? DisabledHoldPolicy::kHoldPosition : DisabledHoldPolicy::kStop);
 	}
-	if (!unistackbot_protocol::validateBoardLayout(cfg.board_layout, &error)) return false;
-	for (const auto & joint : raw.joints) {
+	if (!unistackbot_protocol::validateBoardLayout(cfg.board_layout, &error))
+	{
+		return false;
+	}
+	for (const auto & joint : raw.joints)
+	{
 		const auto it = indices.find(joint.name);
-		if (it == indices.end()) {
+		if (it == indices.end())
+		{
 			error = "missing or duplicate logical joint: " + joint.name;
 			return false;
 		}
 		const auto p = it->second;
-		if (!slotParamsMatch(joint.params, cfg.board_layout.slots[p], error) ||
-			!parseNodeGains(joint, cfg.nodes[p], error) ||
-			!parseDisabledPolicy(joint, result.disabled_policy[p], error)) return false;
+		if (!slotParamsMatch(joint.params, cfg.board_layout.slots[p], error) || !parseNodeGains(joint, cfg.nodes[p], error) || !parseDisabledPolicy(joint, result.disabled_policy[p], error))
+		{
+			return false;
+		}
 		cfg.nodes[p].params = joint.params;
 		result.logical_to_physical.push_back(p);
 		indices.erase(it);
@@ -256,4 +326,4 @@ bool configureUdpBoard(const unistackbot_bus::RawBusSpec & raw,
 	out = std::move(result);
 	return true;
 }
-}  // namespace unistackbot_udp_board
+} // namespace unistackbot_udp_board

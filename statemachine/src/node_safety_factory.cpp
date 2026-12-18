@@ -1,12 +1,11 @@
-#include "unistackbot_statemachine/node_safety_factory.hpp"
-
-#include <map>
-
-#include "unistackbot_statemachine/unitree_im_safety.hpp"
+#include "unistackbot_statemachine/board_chassis_safety.hpp"
+#include "unistackbot_statemachine/board_safety.hpp"
 #include "unistackbot_statemachine/cia402_safety.hpp"
 #include "unistackbot_statemachine/dm_safety.hpp"
-#include "unistackbot_statemachine/board_safety.hpp"
-#include "unistackbot_statemachine/board_chassis_safety.hpp"
+#include "unistackbot_statemachine/node_safety_factory.hpp"
+#include "unistackbot_statemachine/unitree_im_safety.hpp"
+
+#include <map>
 
 namespace unistackbot_statemachine
 {
@@ -20,27 +19,45 @@ using Maker = std::unique_ptr<NodeSafety> (*)();
 const std::map<std::string, Maker> & registry()
 {
 	static const std::map<std::string, Maker> reg = {
-		{"unitree_im", []() -> std::unique_ptr<NodeSafety> {
-			 return std::make_unique<UnitreeImSafety>();
-		 }},
-		{"cia402", []() -> std::unique_ptr<NodeSafety> {
-			 return std::make_unique<Cia402Safety>();
-		 }},   // CiA402 官方七态机 (EC/CANFD 伺服标准; 2026-10-10 第二个安全机)
+		{"unitree_im",
+		[]() -> std::unique_ptr<NodeSafety>
+		{
+			return std::make_unique<UnitreeImSafety>();
+		}},
+		{"cia402",
+		[]() -> std::unique_ptr<NodeSafety>
+		{
+			return std::make_unique<Cia402Safety>();
+		}}, // CiA402 官方七态机 (EC/CANFD 伺服标准; 2026-10-10 第二个安全机)
 		// 达妙 (2026-10-21 第三个): 码表全系列同, 型号无关; 两 key 与协议工厂同一把
-		{"dm4310", []() -> std::unique_ptr<NodeSafety> { return std::make_unique<DmSafety>(); }},
-		{"dm4340", []() -> std::unique_ptr<NodeSafety> { return std::make_unique<DmSafety>(); }},
+		{"dm4310",
+		[]() -> std::unique_ptr<NodeSafety>
+		{
+			return std::make_unique<DmSafety>();
+		}},
+		{"dm4340",
+		[]() -> std::unique_ptr<NodeSafety>
+		{
+			return std::make_unique<DmSafety>();
+		}},
 		// UDP 电控板 (2026-11-02 第四个, 总线/协议拆分随建); key 与协议家族同名
-		{"udp_board", []() -> std::unique_ptr<NodeSafety> { return std::make_unique<BoardSafety>(); }},
+		{"udp_board",
+		[]() -> std::unique_ptr<NodeSafety>
+		{
+			return std::make_unique<BoardSafety>();
+		}},
 		// UDP 电控板 bus4 底盘/升降 (2026-11-04 A批 R4 第五个): 反馈无使能位——
 		// separate 能力语义, RobotSystem 按 slot kind 选用, 不与臂侧共用 bit8 解释
-		{"udp_board_chassis", []() -> std::unique_ptr<NodeSafety> {
-			 return std::make_unique<BoardChassisSafety>();
-		 }},
+		{"udp_board_chassis",
+		[]() -> std::unique_ptr<NodeSafety>
+		{
+			return std::make_unique<BoardChassisSafety>();
+		}},
 	};
 	return reg;
 }
 
-}  // namespace
+} // namespace
 
 std::unique_ptr<NodeSafety> createNodeSafety(const std::string & name)
 {
@@ -63,4 +80,4 @@ std::vector<std::string> availableNodeSafetyMachines()
 	return names;
 }
 
-}  // namespace unistackbot_statemachine
+} // namespace unistackbot_statemachine

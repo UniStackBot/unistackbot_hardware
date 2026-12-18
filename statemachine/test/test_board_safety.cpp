@@ -13,13 +13,13 @@
  *   - error≠0 / status=0x7E → kFault 粘性; 干净帧不离 FAULT; 清故障握手离开
  *   - timeout_triggered → kUnknown 信念撤销
  */
-#include <cstdint>
-#include <cstdio>
-
 #include "unistackbot_protocol/protocol_core.hpp"
 #include "unistackbot_statemachine/board_safety.hpp"
 #include "unistackbot_statemachine/neutral_state.hpp"
 #include "unistackbot_statemachine/node_safety_factory.hpp"
+
+#include <cstdint>
+#include <cstdio>
 
 using namespace unistackbot_statemachine;
 using unistackbot_protocol::NodeFeedback;
@@ -29,7 +29,10 @@ static int fails = 0;
 static void check(bool ok, const char * what)
 {
 	printf("  [%s] %s\n", ok ? "PASS" : "FAIL", what);
-	if (!ok) { ++fails; }
+	if (!ok)
+	{
+		++fails;
+	}
 }
 
 // 反馈构造: state_raw = (enable<<8)|status (decodeBoardResponseV2 打包口径)
@@ -62,7 +65,7 @@ int main()
 
 	printf("[2] 意图确认自清 (主站门控前提)\n");
 	// 使能意图在 READY 受理 → enable_command 覆写 → 板回显 enable 位 → 意图消费
-	s->update(fb(false, 0x04));   // 回 READY
+	s->update(fb(false, 0x04)); // 回 READY
 	s->request_enable();
 	check(s->enable_requested(), "使能意图受理 (READY)");
 	check(s->enable_command().mode == unistackbot_protocol::NodeMode::kRun, "enable_command = kRun 锚定实测位");
@@ -75,12 +78,12 @@ int main()
 	check(!s->disable_requested(), "enable 位清零 → 断使能意图自清");
 
 	printf("[3] FAULT 粘性 + 灾难位 0x7E + 清故障握手\n");
-	s->update(fb(true, 0x04, 0x02));   // 过压位
+	s->update(fb(true, 0x04, 0x02)); // 过压位
 	check(s->state() == Neutral::kFault, "error≠0 → kFault");
-	s->update(fb(true, 0x04, 0x0));    // 干净帧
+	s->update(fb(true, 0x04, 0x0)); // 干净帧
 	check(s->state() == Neutral::kFault, "FAULT 粘性 (干净帧不离)");
 	auto fresh = createNodeSafety("udp_board");
-	fresh->update(fb(false, 0x7E));   // 板灾难位
+	fresh->update(fb(false, 0x7E)); // 板灾难位
 	check(fresh->state() == Neutral::kFault, "status=0x7E 灾难位 → kFault");
 	s->request_fault_clear();
 	check(s->fault_clear_requested(), "清故障请求受理");
@@ -110,27 +113,25 @@ int main()
 		{
 			// 底盘反馈: state_raw = 16 位 status 原样 (无 enable 位打包)
 			unistackbot_protocol::NodeFeedback cf{};
-			cf.state_raw = 0x04;   // 模式字回显
+			cf.state_raw = 0x04; // 模式字回显
 			ch->update(cf);
 			check(ch->state() == Neutral::kReady, "干净帧 → kReady (设备活着无故障)");
 			for (int k = 0; k < 5; ++k)
 			{
 				ch->update(cf);
 			}
-			check(ch->state() == Neutral::kReady && ch->state() != Neutral::kEnabled,
-				"永不 kEnabled (无使能反馈位, 不捏造; 使能语义=总线层模式确认证据)");
+			check(ch->state() == Neutral::kReady && ch->state() != Neutral::kEnabled, "永不 kEnabled (无使能反馈位, 不捏造; 使能语义=总线层模式确认证据)");
 			ch->request_enable();
 			check(ch->enable_requested(), "使能意图受理 (kReady)");
 			ch->update(cf);
 			check(!ch->enable_requested(), "干净帧消费意图 (best-available 确认)");
-			cf.state_raw = 0x7E;   // 灾难位 (低字节)
+			cf.state_raw = 0x7E; // 灾难位 (低字节)
 			ch->update(cf);
 			check(ch->state() == Neutral::kFault, "status=0x7E → kFault");
 			cf.state_raw = 0x04;
 			ch->update(cf);
 			check(ch->state() == Neutral::kFault, "FAULT 粘性 (复位事务住总线层)");
-			check(ch->safety_stop_command().mode == unistackbot_protocol::NodeMode::kStop,
-				"bus4 停止形态 = kStop 零占位 (无位置保持证据, 板侧行为待现场)");
+			check(ch->safety_stop_command().mode == unistackbot_protocol::NodeMode::kStop, "bus4 停止形态 = kStop 零占位 (无位置保持证据, 板侧行为待现场)");
 		}
 	}
 

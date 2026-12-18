@@ -28,5 +28,5 @@ public:
 	[[nodiscard]] unistackbot_protocol::NodeCommand disable_command() const override;
 };
 
-}  // namespace unistackbot_statemachine
-#endif  // UNISTACKBOT_STATEMACHINE__UNITREE_IM_SAFETY_HPP_
+} // namespace unistackbot_statemachine
+#endif // UNISTACKBOT_STATEMACHINE__UNITREE_IM_SAFETY_HPP_

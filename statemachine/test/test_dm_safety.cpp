@@ -15,14 +15,14 @@
  *       ../../protocol/src/dm_motor_core.cpp -I../include -I../../protocol/include \
  *       -o /tmp/test_dm_safety && /tmp/test_dm_safety
  */
-#include <cstdint>
-#include <cstdio>
-#include <cstring>
-
 #include "unistackbot_protocol/dm_motor_core.hpp"
 #include "unistackbot_protocol/protocol_core.hpp"
 #include "unistackbot_statemachine/dm_safety.hpp"
 #include "unistackbot_statemachine/node_safety_factory.hpp"
+
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
 
 using unistackbot_protocol::DmMotorCore;
 using unistackbot_protocol::NodeCommand;
@@ -37,7 +37,7 @@ namespace
 int g_fail = 0;
 int g_case = 0;
 
-void check(bool ok, const char *what)
+void check(bool ok, const char * what)
 {
 	++g_case;
 	if (!ok)
@@ -56,7 +56,7 @@ NodeFeedback fbErr(std::uint32_t err)
 	return fb;
 }
 
-}  // namespace
+} // namespace
 
 int main()
 {
@@ -66,13 +66,13 @@ int main()
 	check(s4310 != nullptr && s4340 != nullptr, "工厂 dm4310/dm4340 创建");
 	check(unistackbot_statemachine::createNodeSafety("dm_motor") == nullptr, "未知名拒");
 	bool listed = false;
-	for (const auto &n : unistackbot_statemachine::availableNodeSafetyMachines())
+	for (const auto & n : unistackbot_statemachine::availableNodeSafetyMachines())
 	{
 		listed = listed || n == "dm4310";
 	}
 	check(listed, "清单含 dm4310");
 
-	unistackbot_statemachine::NodeSafety &sm = *s4310;   // 全程基类指针
+	unistackbot_statemachine::NodeSafety & sm = *s4310; // 全程基类指针
 
 	// ---- Unknown 起始三分支 ----
 	check(sm.state() == NeutralState::kUnknown, "起始 Unknown");
@@ -91,7 +91,7 @@ int main()
 	// ---- Ready ↔ Enabled ----
 	sm.update(fbErr(0));
 	check(sm.state() == NeutralState::kFault, "FAULT 粘性 (err0 不自动离开)");
-	sm.confirm_fault_cleared();   // err 已是 0 → 握手成立
+	sm.confirm_fault_cleared(); // err 已是 0 → 握手成立
 	check(sm.state() == NeutralState::kReady, "confirm (err=0) → Ready");
 	sm.update(fbErr(1));
 	check(sm.state() == NeutralState::kEnabled, "Ready+err1 → Enabled");
@@ -111,7 +111,7 @@ int main()
 	{
 		auto sf = unistackbot_statemachine::createNodeSafety("dm4310");
 		sf->update(fbErr(0xB));
-		sf->update(fbErr(0));   // 故障间歇回 0
+		sf->update(fbErr(0)); // 故障间歇回 0
 		check(sf->state() == NeutralState::kFault, "粘性: 间歇回 0 不自动离开");
 		// 正道: request (FAULT 受理) → 泵发清帧 → err 回 0 → confirm
 		sf->request_fault_clear();
@@ -124,7 +124,7 @@ int main()
 		auto sf = unistackbot_statemachine::createNodeSafety("dm4310");
 		sf->update(fbErr(9));
 		sf->request_fault_clear();
-		sf->update(fbErr(9));   // 清帧未生效 (err 仍故障)
+		sf->update(fbErr(9)); // 清帧未生效 (err 仍故障)
 		sf->confirm_fault_cleared();
 		check(sf->state() == NeutralState::kFault, "err 未清 confirm 无效");
 	}
@@ -132,11 +132,11 @@ int main()
 	// ---- 使能守卫 + 意图请求 ----
 	{
 		auto sf = unistackbot_statemachine::createNodeSafety("dm4310");
-		sf->update(fbErr(0));   // Ready
+		sf->update(fbErr(0)); // Ready
 		check(sf->can_enable() && !sf->can_clear_fault(), "Ready 守卫");
 		sf->request_enable();
 		check(sf->enable_requested(), "enable 请求受理");
-		sf->update(fbErr(1));   // 使能帧生效
+		sf->update(fbErr(1)); // 使能帧生效
 		check(sf->state() == NeutralState::kEnabled && !sf->enable_requested(), "err=1 确认清请求 (生命周期自持)");
 		sf->request_enable();
 		check(!sf->enable_requested(), "Enabled 态拒 enable 请求");

@@ -1,6 +1,7 @@
 @PACKAGE_INIT@
 include(CMakeFindDependencyMacro)
 find_dependency(yaml-cpp)
+find_dependency(unistackbot_common)
 find_dependency(unistackbot_protocol)
 find_dependency(unistackbot_statemachine)
 include("${CMAKE_CURRENT_LIST_DIR}/@PROJECT_NAME@Targets.cmake")

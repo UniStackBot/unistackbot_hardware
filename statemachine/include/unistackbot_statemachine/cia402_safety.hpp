@@ -27,17 +27,17 @@ namespace unistackbot_statemachine
 // CiA402 官方七态 (细分格层原生态) —— 顺序即 power/state machine 标准排布
 enum class Cia402State : std::uint8_t
 {
-	kNotReady = 0,          // 上电初始化未就绪 (statusword 低位随机期)
-	kSwitchOnDisabled,      // Switch On Disabled —— 电压未上, 可自由转动
-	kReadyToSwitchOn,       // Ready To Switch On —— 主电未上, 使能链第一步落点
-	kSwitchedOn,            // Switched On —— 主电已上, 未出力
-	kOperationEnabled,      // Operation Enabled —— 出力中
-	kQuickStopActive,       // Quick Stop Active —— 急停减速中
-	kFaultReactionActive,   // Fault Reaction Active —— 故障反应减速中
-	kFault,                 // Fault —— 故障停机 (设备自粘, 须 0x80 复位)
+	kNotReady = 0,        // 上电初始化未就绪 (statusword 低位随机期)
+	kSwitchOnDisabled,    // Switch On Disabled —— 电压未上, 可自由转动
+	kReadyToSwitchOn,     // Ready To Switch On —— 主电未上, 使能链第一步落点
+	kSwitchedOn,          // Switched On —— 主电已上, 未出力
+	kOperationEnabled,    // Operation Enabled —— 出力中
+	kQuickStopActive,     // Quick Stop Active —— 急停减速中
+	kFaultReactionActive, // Fault Reaction Active —— 故障反应减速中
+	kFault,               // Fault —— 故障停机 (设备自粘, 须 0x80 复位)
 };
 
-[[nodiscard]] const char *cia402ToText(Cia402State s);
+[[nodiscard]] const char * cia402ToText(Cia402State s);
 
 class Cia402Safety final : public NodeSafety
 {
@@ -52,13 +52,19 @@ public:
 	[[nodiscard]] unistackbot_protocol::NodeCommand disable_command() const override;
 
 	// ── 细分格查询 (原生态一等遥测) ──
-	[[nodiscard]] Cia402State native_state() const { return native_; }
-	[[nodiscard]] std::uint32_t statusword() const { return sw_; }
+	[[nodiscard]] Cia402State native_state() const
+	{
+		return native_;
+	}
+	[[nodiscard]] std::uint32_t statusword() const
+	{
+		return sw_;
+	}
 
 private:
 	Cia402State native_ = Cia402State::kNotReady;
 	std::uint32_t sw_ = 0;
 };
 
-}  // namespace unistackbot_statemachine
-#endif  // UNISTACKBOT_STATEMACHINE__CIA402_SAFETY_HPP_
+} // namespace unistackbot_statemachine
+#endif // UNISTACKBOT_STATEMACHINE__CIA402_SAFETY_HPP_

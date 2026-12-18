@@ -19,24 +19,23 @@
  *       ../src/unitree_im_core.cpp -I../include -Ioracle_startouch -o /tmp/test_dm_motor && /tmp/test_dm_motor
  */
 #include "oracle_startouch.h"
-
-#include <cmath>
-#include <cstdint>
-#include <limits>
-#include <cstdio>
-#include <cstring>
-#include <vector>
-
 #include "unistackbot_protocol/dm_motor_core.hpp"
 #include "unistackbot_protocol/protocol_factory.hpp"
 #include "unistackbot_protocol/unitree_im_core.hpp"
+
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <limits>
+#include <vector>
 
 using unistackbot_protocol::DmMotorCore;
 using unistackbot_protocol::NodeCommand;
 using unistackbot_protocol::NodeFeedback;
 using unistackbot_protocol::NodeMode;
-using unistackbot_protocol::dm_motor::DmMotorType;
 using unistackbot_protocol::dm_motor::decodeFrame;
+using unistackbot_protocol::dm_motor::DmMotorType;
 using unistackbot_protocol::dm_motor::encodeFrame;
 
 namespace
@@ -45,7 +44,7 @@ namespace
 int g_fail = 0;
 int g_case = 0;
 
-void check(bool ok, const char *what)
+void check(bool ok, const char * what)
 {
 	++g_case;
 	if (!ok)
@@ -55,7 +54,7 @@ void check(bool ok, const char *what)
 	}
 }
 
-void checkD(double a, double b, const char *what)
+void checkD(double a, double b, const char * what)
 {
 	++g_case;
 	if (!(std::abs(a - b) <= 1e-9 + 1e-6 * std::abs(b)))
@@ -77,7 +76,7 @@ NodeCommand mit(double q, double dq, double kp, double kd, double tau)
 	return c;
 }
 
-}  // namespace
+} // namespace
 
 int main()
 {
@@ -86,22 +85,26 @@ int main()
 	{
 		const struct
 		{
-			double q, dq, kp, kd, tau;
+			double q;
+			double dq;
+			double kp;
+			double kd;
+			double tau;
 		} cases[] = {
 			{0, 0, 0, 0, 0},
 			{0.5, -1.25, 300, 5, 2.5},
 			{-1.0, 2.0, 490, 2.5, -6.0},
 			{1.0, 0.0, 64.95, 0.5, 0.0},
-			{12.5, 30.0, 500, 5, 10},     // 4310 顶格
-			{-12.5, -30.0, 0, 0, -10},    // 4310 负顶格
-			{99.0, 99.0, 600, 6, 99},     // 全越界 (钳位语义对拍)
-			{-99.0, -99.0, -1, -1, -99},  // 负越界 (kp/kd 负钳 0)
+			{12.5, 30.0, 500, 5, 10},    // 4310 顶格
+			{-12.5, -30.0, 0, 0, -10},   // 4310 负顶格
+			{99.0, 99.0, 600, 6, 99},    // 全越界 (钳位语义对拍)
+			{-99.0, -99.0, -1, -1, -99}, // 负越界 (kp/kd 负钳 0)
 		};
 		for (int t = 0; t < 2; ++t)
 		{
 			const DmMotorType type = t == 0 ? DmMotorType::kDm4310 : DmMotorType::kDm4340;
 			const int otype = t == 0 ? oracle_startouch::DM4310 : oracle_startouch::DM4340;
-			for (const auto &c : cases)
+			for (const auto & c : cases)
 			{
 				std::uint8_t mine[8] = {};
 				const std::size_t n = encodeFrame(mine, sizeof mine, mit(c.q, c.dq, c.kp, c.kd, c.tau), 0x01, 1.0, type);
@@ -126,11 +129,15 @@ int main()
 				const std::uint16_t q_u = oracle_startouch::double_to_uint(q, -lim.pMax, lim.pMax, 16);
 				const std::uint16_t dq_u = oracle_startouch::double_to_uint(-3.0, -lim.vMax, lim.vMax, 12);
 				const std::uint16_t tau_u = oracle_startouch::double_to_uint(1.5, -lim.tMax, lim.tMax, 12);
-				std::uint8_t frame[8] = {0x01,   // D0 = id=1 | err=0
-					static_cast<std::uint8_t>((q_u >> 8) & 0xFF), static_cast<std::uint8_t>(q_u & 0xFF),
+				std::uint8_t frame[8] = {
+					0x01, // D0 = id=1 | err=0
+					static_cast<std::uint8_t>((q_u >> 8) & 0xFF),
+					static_cast<std::uint8_t>(q_u & 0xFF),
 					static_cast<std::uint8_t>((dq_u >> 4) & 0xFF),
 					static_cast<std::uint8_t>(((dq_u & 0xF) << 4) | ((tau_u >> 8) & 0xF)),
-					static_cast<std::uint8_t>(tau_u & 0xFF), 33, 21};
+					static_cast<std::uint8_t>(tau_u & 0xFF),
+					33,
+					21};
 				const auto ref = oracle_startouch::parse_state(otype, std::vector<std::uint8_t>(frame, frame + 8));
 				NodeFeedback fb;
 				check(ref.valid, "厂商 parse ok");
@@ -144,8 +151,7 @@ int main()
 
 	// ---- ③ 特殊帧字节 (手册控制帧表直读) ----
 	{
-		for (auto [mode, cmd_byte] : std::initializer_list<std::pair<NodeMode, std::uint8_t>>{
-				 {NodeMode::kEnable, 0xFC}, {NodeMode::kStop, 0xFD}, {NodeMode::kClear, 0xFB}})
+		for (auto [mode, cmd_byte] : std::initializer_list<std::pair<NodeMode, std::uint8_t>>{{NodeMode::kEnable, 0xFC}, {NodeMode::kStop, 0xFD}, {NodeMode::kClear, 0xFB}})
 		{
 			NodeCommand c;
 			c.mode = mode;
@@ -225,22 +231,22 @@ int main()
 		NodeFeedback fb;
 		// 接口多态 decode: 反馈布局帧 (D0=ID|ERR, q 从 D1 起) —— q=1.0 的 4310 码字
 		const std::uint16_t q_u = oracle_startouch::double_to_uint(1.0, -12.5, 12.5, 16);
-		const std::uint8_t fbframe[8] = {0x01, static_cast<std::uint8_t>((q_u >> 8) & 0xFF),
-			static_cast<std::uint8_t>(q_u & 0xFF), 0x00, 0x00, 0x00, 30, 30};
+		const std::uint8_t fbframe[8] = {0x01, static_cast<std::uint8_t>((q_u >> 8) & 0xFF), static_cast<std::uint8_t>(q_u & 0xFF), 0x00, 0x00, 0x00, 30, 30};
 		check(p4340->decode(fbframe, 8, fb, 1.0), "接口多态 decode");
 		check(std::abs(fb.position - 1.0) < 5e-4, "4340 档位量程生效 (1LSB=3.8e-4 量化容差)");
 		// framespec: CAN 无帧头/CRC
 		auto spec = p4310->framespec();
 		check(spec.frame_len == 8 && spec.header0 == 0 && spec.crc_offset == 0, "framespec CAN 语义");
 		bool found = false;
-		for (const auto &n : unistackbot_protocol::availableProtocolCores())
+		for (const auto & n : unistackbot_protocol::availableProtocolCores())
 		{
 			found = found || n == "dm4310" || n == "dm4340";
 		}
 		check(found, "清单含新名");
 		// 型号档位差异: 同字节帧在两档下 v 解码不同 (vMax 30 vs 8)
 		std::uint8_t vfull[8] = {0x01, 0x80, 0x00, 0xFF, 0xFF, 0x00, 0x00, 0x00};
-		NodeFeedback fb1, fb3;
+		NodeFeedback fb1;
+		NodeFeedback fb3;
 		p4310->decode(vfull, 8, fb1, 1.0);
 		p4340->decode(vfull, 8, fb3, 1.0);
 		checkD(fb1.speed, 30.0, "4310 vMax=30");
@@ -254,7 +260,8 @@ int main()
 		c.position = 0.5;
 		c.kp = 60;
 		c.kd = 0.5;
-		std::uint8_t fe[20] = {}, fr[20] = {};
+		std::uint8_t fe[20] = {};
+		std::uint8_t fr[20] = {};
 		NodeCommand r = c;
 		r.mode = NodeMode::kRun;
 		check(unistackbot_protocol::unitree_im::encodeFrame(fe, sizeof fe, c, 3, 6.33) == 20, "unitree kEnable 可编码");
@@ -264,8 +271,9 @@ int main()
 
 	// ---- ⑨ 探路契约 (B1, protocol_core.hpp 契约: node_id 解码不依赖量程档) ----
 	{
-		NodeFeedback fa, fb;
-		const std::uint8_t f[8] = {0x27, 0x7F, 0xFF, 0x00, 0x00, 0x00, 30, 31};   // id=7 | err=2
+		NodeFeedback fa;
+		NodeFeedback fb;
+		const std::uint8_t f[8] = {0x27, 0x7F, 0xFF, 0x00, 0x00, 0x00, 30, 31}; // id=7 | err=2
 		check(decodeFrame(f, 8, fa, 1.0, DmMotorType::kDm4310), "契约帧 4310 decode");
 		check(decodeFrame(f, 8, fb, 1.0, DmMotorType::kDm4340), "契约帧 4340 decode");
 		check(fa.node_id == fb.node_id && fa.node_id == 0x07, "同帧不同档 node_id 相同 (探路契约)");
@@ -277,15 +285,19 @@ int main()
 		// 命令往返: encode → unpack, 容差 = 各字段 1 LSB 量化 (防"双错自洽"另有甲骨文层①兜底)
 		const struct
 		{
-			double q, dq, kp, kd, tau;
+			double q;
+			double dq;
+			double kp;
+			double kd;
+			double tau;
 		} rt[] = {
-			{0, 0, 45, 2, 0},
-			{1.234, -5.6, 300, 2.5, 3.7},
-			{-3.14, 20.0, 500, 5, -9.9},
-			{12.5, -30.0, 0, 0, 10},      // 顶格
+			{0, 0, 45, 2, 0}, {1.234, -5.6, 300, 2.5, 3.7}, {-3.14, 20.0, 500, 5, -9.9}, {12.5, -30.0, 0, 0, 10}, // 顶格
 		};
-		const double q_lsb = 25.0 / 65535.0, v_lsb = 60.0 / 4095.0;
-		const double kp_lsb = 500.0 / 4095.0, kd_lsb = 5.0 / 4095.0, t_lsb = 20.0 / 4095.0;
+		const double q_lsb = 25.0 / 65535.0;
+		const double v_lsb = 60.0 / 4095.0;
+		const double kp_lsb = 500.0 / 4095.0;
+		const double kd_lsb = 5.0 / 4095.0;
+		const double t_lsb = 20.0 / 4095.0;
 		for (const auto & c : rt)
 		{
 			NodeCommand cmd = mit(c.q, c.dq, c.kp, c.kd, c.tau);
@@ -301,8 +313,7 @@ int main()
 			check(std::abs(back.tau - c.tau) <= t_lsb + 1e-9, "往返: |Δtau|≤1LSB");
 		}
 		// 特殊帧还原
-		for (const auto & [mode, cmd_byte] : std::initializer_list<std::pair<NodeMode, std::uint8_t>>{
-				 {NodeMode::kEnable, 0xFCu}, {NodeMode::kStop, 0xFDu}, {NodeMode::kClear, 0xFBu}})
+		for (const auto & [mode, cmd_byte] : std::initializer_list<std::pair<NodeMode, std::uint8_t>>{{NodeMode::kEnable, 0xFCu}, {NodeMode::kStop, 0xFDu}, {NodeMode::kClear, 0xFBu}})
 		{
 			NodeCommand cmd;
 			cmd.mode = mode;
@@ -314,7 +325,7 @@ int main()
 		}
 		// 未知特殊命令拒绝
 		{
-			const std::uint8_t f[8] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x33};   // 参数帧 (范围外)
+			const std::uint8_t f[8] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x33}; // 参数帧 (范围外)
 			NodeCommand back;
 			check(!unpackCommand(f, 8, back, 1.0, DmMotorType::kDm4310), "未知特殊命令拒绝 (0x33 暂缓范围)");
 		}
@@ -322,7 +333,7 @@ int main()
 		{
 			NodeFeedback src;
 			src.node_id = 0x05;
-			src.error_raw = 0x01;   // 使能态
+			src.error_raw = 0x01; // 使能态
 			src.position = 2.345;
 			src.speed = -7.8;
 			src.tau = 4.2;
@@ -350,10 +361,8 @@ int main()
 	// ---- ⑪ kd=0 手册禁令 (2026-10-27 裁决: 协议知识住协议) ----
 	{
 		std::uint8_t f[8];
-		check(encodeFrame(f, sizeof f, mit(0, 0, 45, 0, 0), 0, 1.0, DmMotorType::kDm4310) == 0,
-			"kp>0 且 kd=0 拒绝 (手册: 位置控制震荡)");
-		check(encodeFrame(f, sizeof f, mit(0, 0, 0, 0, 2.0), 0, 1.0, DmMotorType::kDm4310) == 8,
-			"tau-only (kp=kd=0) 合法 —— 纯力矩前馈");
+		check(encodeFrame(f, sizeof f, mit(0, 0, 45, 0, 0), 0, 1.0, DmMotorType::kDm4310) == 0, "kp>0 且 kd=0 拒绝 (手册: 位置控制震荡)");
+		check(encodeFrame(f, sizeof f, mit(0, 0, 0, 0, 2.0), 0, 1.0, DmMotorType::kDm4310) == 8, "tau-only (kp=kd=0) 合法 —— 纯力矩前馈");
 	}
 
 	std::printf("%s: %d cases, %d fail\n", g_fail == 0 ? "ALL PASS" : "FAILED", g_case, g_fail);

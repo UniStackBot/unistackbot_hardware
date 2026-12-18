@@ -1,18 +1,18 @@
 #ifndef UNISTACKBOT_BUS__MASTER_BASE_HPP_
 #define UNISTACKBOT_BUS__MASTER_BASE_HPP_
 
-#include <cstddef>
-#include <memory>
-#include <type_traits>
-#include <cstdint>
-#include <string>
-#include <cmath>
-#include <vector>
-#include <unordered_map>
-
 #include "unistackbot_protocol/board_protocol.hpp"
 #include "unistackbot_protocol/protocol_core.hpp"
 #include "unistackbot_statemachine/neutral_state.hpp"
+
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <type_traits>
+#include <unordered_map>
+#include <vector>
 
 // MasterBase —— 总线主站父类 (2026-09-24 立轴, 同 protocol/statemachine 组织:
 // 父类定接口 · 子类实现 · 工厂按名创建 · 型号↔总线由机器配置显式声明)。
@@ -48,29 +48,32 @@ namespace unistackbot_bus
 // 节点规格 (组合模型: 节点 = 第一公民; 数量运行期 = 实际电机/传感器表)
 struct NodeSpec
 {
-	std::uint8_t id = 0;          // 节点总线 ID
-	std::string protocol;         // 协议名 (空 → 回退段级 MasterConfig::protocol)
-	std::string statemachine;     // 状态机名 (空 → 回退段级; 传感器节点回退后须为空)
-	double ratio = 0.0;           // 减速比 (语义经 ProtocolCore::ratio_valid 校验)
+	std::uint8_t id = 0;      // 节点总线 ID
+	std::string protocol;     // 协议名 (空 → 回退段级 MasterConfig::protocol)
+	std::string statemachine; // 状态机名 (空 → 回退段级; 传感器节点回退后须为空)
+	double ratio = 0.0;       // 减速比 (语义经 ProtocolCore::ratio_valid 校验)
 
 	/*
 	 * CAN 帧头路由 (2026-10-27, CAN 主站必填/其他总线忽略; CAN ID 住帧头,
 	 * 数据段不含 ID——dm_motor_core 域约定)。recv_id 是 rx 分发键: 全段唯一 (装配校验)。
 	 * 部署值先例: j1-j6 send=0x01-0x06 / recv=0x11-0x16, 夹爪 0x07/0x17。
 	 */
-	std::uint32_t can_send_id = 0;   // 命令帧 CAN ID (MIT/特殊帧同宿; POS_VEL=+0x100 等模式偏移为协议知识暂文档化)
-	std::uint32_t can_recv_id = 0;   // 反馈帧 CAN ID (电机侧配置的 master_id, 部署事实)
+	std::uint32_t can_send_id = 0; // 命令帧 CAN ID (MIT/特殊帧同宿; POS_VEL=+0x100 等模式偏移为协议知识暂文档化)
+	std::uint32_t can_recv_id = 0; // 反馈帧 CAN ID (电机侧配置的 master_id, 部署事实)
 	std::string name;
 	std::unordered_map<std::string, std::string> params;
-	double default_kp = 0, default_kd = 0;
-	double max_kp = -1, max_kd = -1;
+	double default_kp = 0;
+	double default_kd = 0;
+	double max_kp = -1;
+	double max_kd = -1;
 	bool dynamic_gains = false;
 
-	bool acceptsGains(double kp, double kd) const noexcept {
-		return std::isfinite(kp) && kp >= 0 && (max_kp == -1 || kp <= max_kp) &&
-			std::isfinite(kd) && kd >= 0 && (max_kd == -1 || kd <= max_kd);
+	bool acceptsGains(double kp, double kd) const noexcept
+	{
+		return std::isfinite(kp) && kp >= 0 && (max_kp == -1 || kp <= max_kp) && std::isfinite(kd) && kd >= 0 && (max_kd == -1 || kd <= max_kd);
 	}
-	bool validGains() const noexcept {
+	bool validGains() const noexcept
+	{
 		return std::isfinite(max_kp) && std::isfinite(max_kd) && acceptsGains(default_kp, default_kd);
 	}
 };
@@ -95,7 +98,12 @@ struct SensorSnapshot
 // 传感器协议节点必空。拒绝诊断必须带节点索引与总线 ID。装配实现住各主站 start
 // (私有)——提炼共享挂起, 触发器=第二个主站落地 (最小集纪律)。
 enum class TimingMode : std::uint8_t
-{ kDetached = 0, kTimeGrid = 1, kPhaseLock = 2, kHardwarePaced = 3 };
+{
+	kDetached = 0,
+	kTimeGrid = 1,
+	kPhaseLock = 2,
+	kHardwarePaced = 3
+};
 
 struct MasterTimingCapabilities
 {
@@ -106,11 +114,20 @@ struct MasterTimingCapabilities
 
 	bool supports(TimingMode mode) const noexcept
 	{
-		switch (mode) {
-		case TimingMode::kDetached: return supports_detached;
-		case TimingMode::kTimeGrid: return supports_time_grid;
-		case TimingMode::kPhaseLock: return supports_phase_lock;
-		case TimingMode::kHardwarePaced: return supports_hardware_paced;
+		switch (mode)
+		{
+		case TimingMode::kDetached:
+			return supports_detached;
+		case TimingMode::kTimeGrid:
+			return supports_time_grid;
+		case TimingMode::kPhaseLock:
+			return supports_phase_lock;
+		case TimingMode::kHardwarePaced:
+			return supports_hardware_paced;
+
+		default:
+			// No action for unhandled values.
+			break;
 		}
 		return false;
 	}
@@ -119,19 +136,19 @@ struct MasterTimingCapabilities
 struct MasterConfig
 {
 	// ── 段级拓扑 (endpoint/rate 必填; 两名为节点级缺省回退的简写) ──
-	std::string endpoint;    // 总线端点 (串口=设备路径; CAN=接口名; EC=网卡——中立载体)
-	double rate_hz = 0.0;    // 总线拍频 (>0 必填; 段独立, 与 update_rate 解耦)
-	std::string protocol;    // 段级协议名 (工厂 key; 节点级空时回退至此)
-	std::string statemachine;   // 段级状态机名 (同上回退)
+	std::string endpoint;     // 总线端点 (串口=设备路径; CAN=接口名; EC=网卡——中立载体)
+	double rate_hz = 0.0;     // 总线拍频 (>0 必填; 段独立, 与 update_rate 解耦)
+	std::string protocol;     // 段级协议名 (工厂 key; 节点级空时回退至此)
+	std::string statemachine; // 段级状态机名 (同上回退)
 
 	// ── 节点表 (数量运行期 = 实际电机/传感器; 无容量上限——交换层装配期定容) ──
 	std::vector<NodeSpec> nodes;
 
 	// ── 调优 (有默认, 部署侧覆盖) ──
-	int baudrate = 6000000;              // 串口波特率 (EC/CAN 忽略或由协议定)
-	int thread_priority = 85;            // 泵线程 SCHED_FIFO 优先级 (调度阶梯: EC95>CAN90>串口85)
-	int cpu_affinity = 2;                // 泵线程绑核 (总线核; -1=不绑)
-	std::uint64_t stale_cycles = 50;     // 无反馈判 Unknown 的拍数 (~100ms@500Hz)
+	int baudrate = 6000000;          // 串口波特率 (EC/CAN 忽略或由协议定)
+	int thread_priority = 85;        // 泵线程 SCHED_FIFO 优先级 (调度阶梯: EC95>CAN90>串口85)
+	int cpu_affinity = 2;            // 泵线程绑核 (总线核; -1=不绑)
+	std::uint64_t stale_cycles = 50; // 无反馈判 Unknown 的拍数 (~100ms@500Hz)
 
 	// ── 聚合板总线 (udp_board V2, 2026-11-04) 扩展; 其他总线实现忽略 ──
 	// 每总线运行模式字 (0x00=未配置 → 该总线永不开放运动——确认握手住主站, 执行单 §11.3
@@ -147,45 +164,44 @@ struct MasterConfig
 	double board_feedback_timeout_s = 0.5;
 	std::unordered_map<std::string, std::string> bus_params;
 	std::vector<RawSensorSpec> sensors;
-	double command_timeout_s = 0.0;  // 0: automatic, negative: offline opt-out
+	double command_timeout_s = 0.0; // 0: automatic, negative: offline opt-out
 	TimingMode timing_mode = TimingMode::kDetached;
 };
 
 // 禁动轴 (motion=false) 的通用安全保持策略
 enum class DisabledHoldPolicy : std::uint8_t
 {
-  kStop = 0,         // 发 NodeMode::kStop，零载荷
-  kHoldPosition = 1, // 发 NodeMode::kRun + 实测位锚定，speed=0, tau=0（不断使能）
+	kStop = 0,         // 发 NodeMode::kStop，零载荷
+	kHoldPosition = 1, // 发 NodeMode::kRun + 实测位锚定，speed=0, tau=0（不断使能）
 };
 
 // 组合根交给总线装配器的原始输入（协议无关，不含任何 ROS 类型）
 struct RawJointSpec
 {
-  std::string name;
-  std::unordered_map<std::string, std::string> params;
+	std::string name;
+	std::unordered_map<std::string, std::string> params;
 };
 
 struct RawBusSpec
 {
-  std::string bus;
-  std::string endpoint;
-  double rate_hz = 500.0;
-  std::string protocol;
-  std::string statemachine;
-  std::unordered_map<std::string, std::string> bus_params;
-  std::vector<RawJointSpec> joints;
-  std::vector<RawSensorSpec> sensors;
+	std::string bus;
+	std::string endpoint;
+	double rate_hz = 500.0;
+	std::string protocol;
+	std::string statemachine;
+	std::unordered_map<std::string, std::string> bus_params;
+	std::vector<RawJointSpec> joints;
+	std::vector<RawSensorSpec> sensors;
 };
 
 // 装配器产出：物理节点表 + 逻辑关节到物理槽映射 + 每物理槽默认禁动策略
 struct ResolvedBusTopology
 {
-  MasterConfig config;
-  std::vector<std::string> physical_names;         // 物理节点名（长度 == config.nodes.size()）
-  std::vector<std::size_t> logical_to_physical;    // 长度 == raw.joints.size()
-  std::vector<DisabledHoldPolicy> disabled_policy; // 长度 == config.nodes.size()
+	MasterConfig config;
+	std::vector<std::string> physical_names;         // 物理节点名（长度 == config.nodes.size()）
+	std::vector<std::size_t> logical_to_physical;    // 长度 == raw.joints.size()
+	std::vector<DisabledHoldPolicy> disabled_policy; // 长度 == config.nodes.size()
 };
-
 
 // 节点快照 (反馈 + 粗态 + 有效性/时间; trivially copyable, SpscExchangeBuffer 元素)
 // R2 契约 (2026-11-04 A批): valid=false 时 fb 数值是**历史值供诊断**, 不冒充当前观测
@@ -194,8 +210,8 @@ struct NodeSnapshot
 {
 	unistackbot_protocol::NodeFeedback fb;
 	unistackbot_statemachine::NeutralState state = unistackbot_statemachine::NeutralState::kUnknown;
-	bool valid = false;          // false = 从未见过合格反馈, 或失鲜撤销
-	std::uint64_t stamp_ns = 0;  // 最近合格反馈接收时刻 (0=从未)
+	bool valid = false;         // false = 从未见过合格反馈, 或失鲜撤销
+	std::uint64_t stamp_ns = 0; // 最近合格反馈接收时刻 (0=从未)
 	std::uint64_t sample_stamp_ns = 0;
 	bool sample_stamp_valid = false;
 	std::uint64_t sequence = 0;
@@ -211,41 +227,57 @@ using StateFrame = std::vector<NodeSnapshot>;
 enum class ParamStatus : std::uint8_t
 {
 	kOk = 0,
-	kUnsupported,   // 协议无慢通道能力 (纯周期帧协议, 如 unitree_im/dm)
-	kTimeout,       // 应答超时
-	kError,         // 事务失败 (协议否定应答/参数拒绝等)
+	kUnsupported, // 协议无慢通道能力 (纯周期帧协议, 如 unitree_im/dm)
+	kTimeout,     // 应答超时
+	kError,       // 事务失败 (协议否定应答/参数拒绝等)
 };
 
 struct BusTimingStats
 {
-	std::uint64_t period_target_ns{}, tx_cycles{}, period_min_ns{}, period_max_ns{}, period_p99_ns{};
+	std::uint64_t period_target_ns{};
+	std::uint64_t tx_cycles{};
+	std::uint64_t period_min_ns{};
+	std::uint64_t period_max_ns{};
+	std::uint64_t period_p99_ns{};
 	double period_mean_ns{};
-	std::uint64_t jitter_max_ns{}, period_overruns{};
-	std::uint64_t cmd_wait_count{}, cmd_wait_min_ns{}, cmd_wait_max_ns{}, cmd_wait_p99_ns{};
+	std::uint64_t jitter_max_ns{};
+	std::uint64_t period_overruns{};
+	std::uint64_t cmd_wait_count{};
+	std::uint64_t cmd_wait_min_ns{};
+	std::uint64_t cmd_wait_max_ns{};
+	std::uint64_t cmd_wait_p99_ns{};
 	double cmd_wait_mean_ns{};
-	std::uint64_t repeated_cmd_cycles{}, skipped_cycles{}, deadline_misses{};
+	std::uint64_t repeated_cmd_cycles{};
+	std::uint64_t skipped_cycles{};
+	std::uint64_t deadline_misses{};
 };
 
 class MasterBase
 {
 public:
 	virtual ~MasterBase() = default;
-	[[nodiscard]] virtual MasterTimingCapabilities timing_capabilities() const { return {}; }
+	[[nodiscard]] virtual MasterTimingCapabilities timing_capabilities() const
+	{
+		return {};
+	}
 
 	// Single diagnostics consumer. Other masters may omit timing instrumentation.
-	[[nodiscard]] virtual BusTimingStats timing_stats() const { return {}; }
+	[[nodiscard]] virtual BusTimingStats timing_stats() const
+	{
+		return {};
+	}
 
 	// 生命周期: 装配配置并启动 (组合模型: 协议内芯与状态机 start 期按节点表
 	// per-node 经工厂自建; 名字解析/交叉校验/诊断纪律见 MasterConfig 注释。
 	// 任一非法 → 清理已建实例并返 false)
-	[[nodiscard]] virtual bool start(const MasterConfig &cfg) = 0;
+	[[nodiscard]] virtual bool start(const MasterConfig & cfg) = 0;
 	// 停止并释放 (阻塞到泵线程退出; 安全语义: 帧停 → 驱动器看门狗兜底)
 	virtual void stop() = 0;
 
 	// 命令面: 覆盖写取最新 (非阻塞, 永不等待)。n 必须 == 启动段节点数 (不符=调用方 bug,
 	// 静默忽略——交换层尺寸契约)。
-	virtual void publish_cmd(const unistackbot_protocol::NodeCommand *cmds, std::size_t n) = 0;
-	void publish_cmd(const std::vector<unistackbot_protocol::NodeCommand> &cmds)
+	virtual void publish_cmd(const unistackbot_protocol::NodeCommand * cmds, std::size_t n) = 0;
+	void publish_cmd(const std::vector<unistackbot_protocol::NodeCommand> & cmds)
 	{
 		publish_cmd(cmds.data(), cmds.size());
 	}
@@ -253,7 +285,7 @@ public:
 	// 返回 true = **本次调用取到了新发布的快照** (自本调用方上次取到后有发布);
 	// false = 快照未变, out 内容仍为上次值 (R2 契约 2026-11-04: "true=比上次新" 由
 	// 主站按发布序号判定, 不由交换层 read 的成功与否冒充——重复读同一快照返回 false)。
-	[[nodiscard]] virtual bool take_state(std::vector<NodeSnapshot> &out) = 0;
+	[[nodiscard]] virtual bool take_state(std::vector<NodeSnapshot> & out) = 0;
 
 	// Independent of joint frames. Fill preallocated values in declaration order.
 	// Do not resize. Return false for no update, or publish valid=false on stale data.
@@ -281,10 +313,10 @@ public:
 	// ── 慢通道 (SDO 形事务访问, 2026-09-24 补类别; 只许非 RT 上下文调用) ──
 	// 协议无此能力 → kUnsupported。参数帧组装严禁在主站内——进 ProtocolCore 加法
 	// (挂账: 触发器=第一个真实现, 达妙 0x33/0x55 或 CiA402 SDO)。
-	[[nodiscard]] virtual ParamStatus read_param(std::uint8_t node_id, std::uint32_t key, std::uint64_t &out_raw, int timeout_ms) = 0;
+	[[nodiscard]] virtual ParamStatus read_param(std::uint8_t node_id, std::uint32_t key, std::uint64_t & out_raw, int timeout_ms) = 0;
 	[[nodiscard]] virtual ParamStatus write_param(std::uint8_t node_id, std::uint32_t key, std::uint64_t raw_value, int timeout_ms) = 0;
 };
 
-}  // namespace unistackbot_bus
+} // namespace unistackbot_bus
 
 #endif

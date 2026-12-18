@@ -1,11 +1,11 @@
 #ifndef UNISTACKBOT_PROTOCOL__PROTOCOL_FACTORY_HPP_
 #define UNISTACKBOT_PROTOCOL__PROTOCOL_FACTORY_HPP_
 
+#include "unistackbot_protocol/protocol_core.hpp"
+
 #include <memory>
 #include <string>
 #include <vector>
-
-#include "unistackbot_protocol/protocol_core.hpp"
 
 // 协议工厂 —— 按名字创建协议内芯 (组合根的消费入口)。
 //
@@ -20,11 +20,11 @@ namespace unistackbot_protocol
 {
 
 // 按协议名创建内芯; 未知名字返回 nullptr (调用方应打印可选项并拒绝启动)。
-[[nodiscard]] std::unique_ptr<ProtocolCore> createProtocolCore(const std::string &name);
+[[nodiscard]] std::unique_ptr<ProtocolCore> createProtocolCore(const std::string & name);
 
 // 已注册的协议名列表 (fail-fast 提示用)。
 [[nodiscard]] std::vector<std::string> availableProtocolCores();
 
-}  // namespace unistackbot_protocol
+} // namespace unistackbot_protocol
 
 #endif

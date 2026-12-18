@@ -2,20 +2,15 @@
 #define UNISTACKBOT_CANFD__TEST_FAKE_MOTOR_HPP_
 
 /*
- FakeMotor —— vcan 上的虚拟达妙电机 (测试侧, 不进库; 设计 §8.6)。
- 单 socket 线程: 订阅 send_id → unpackCommand (协议镜像函数) → 一阶物理 →
- packFeedback 回写 recv_id。故障注入旋钮: silent (不应答 → 主站陈旧) /
- force_err (强制错误码 → FAULT) / delay_us (慢响应)。
- 与主站共用同一份 dm_motor_core —— 协议往返一致性由构造保证, 对真机保真
- 留给第一台真机 (镜像函数测试的头文件注释同款诚实边界)。
+FakeMotor —— vcan 上的虚拟达妙电机 (测试侧, 不进库; 设计 §8.6)。
+单 socket 线程: 订阅 send_id → unpackCommand (协议镜像函数) → 一阶物理 →
+packFeedback 回写 recv_id。故障注入旋钮: silent (不应答 → 主站陈旧) /
+force_err (强制错误码 → FAULT) / delay_us (慢响应)。
+与主站共用同一份 dm_motor_core —— 协议往返一致性由构造保证, 对真机保真
+留给第一台真机 (镜像函数测试的头文件注释同款诚实边界)。
 */
 
-#include <linux/can.h>
-#include <linux/can/raw.h>
-#include <net/if.h>
-#include <sys/ioctl.h>
-#include <sys/socket.h>
-#include <unistd.h>
+#include "unistackbot_protocol/dm_motor_core.hpp"
 
 #include <atomic>
 #include <cmath>
@@ -24,7 +19,12 @@
 #include <cstring>
 #include <thread>
 
-#include "unistackbot_protocol/dm_motor_core.hpp"
+#include <linux/can.h>
+#include <linux/can/raw.h>
+#include <net/if.h>
+#include <sys/ioctl.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
 using unistackbot_protocol::NodeCommand;
 using unistackbot_protocol::NodeFeedback;
@@ -36,11 +36,10 @@ using unistackbot_protocol::dm_motor::unpackCommand;
 class FakeMotor
 {
 public:
-	FakeMotor(std::uint32_t send_id, std::uint32_t recv_id, DmMotorType type, const char *ifname)
-		: send_id_(send_id), recv_id_(recv_id), type_(type)
+	FakeMotor(std::uint32_t send_id, std::uint32_t recv_id, DmMotorType type, const char * ifname) : send_id_(send_id), recv_id_(recv_id), type_(type)
 	{
 		sock_ = socket(PF_CAN, SOCK_RAW, CAN_RAW);
-		ioctl(sock_, FIONBIO, &nonblock_);   // 非阻塞轮询 (测试线程, 简单优先)
+		ioctl(sock_, FIONBIO, &nonblock_); // 非阻塞轮询 (测试线程, 简单优先)
 		sockaddr_can addr{};
 		addr.can_family = AF_CAN;
 		addr.can_ifindex = static_cast<int>(if_nametoindex(ifname));
@@ -64,17 +63,36 @@ public:
 
 	void start()
 	{
-		thread_ = std::thread([this] { loop(); });
+		thread_ = std::thread(
+			[this]
+			{
+				loop();
+			});
 	}
 
 	// ── 故障注入旋钮 ──
-	void set_silent(bool on) { silent_ = on; }
-	void set_force_err(std::uint32_t err) { force_err_ = err; }   // 0 = 不覆盖
-	void set_delay_us(int us) { delay_us_ = us; }
+	void set_silent(bool on)
+	{
+		silent_ = on;
+	}
+	void set_force_err(std::uint32_t err)
+	{
+		force_err_ = err;
+	} // 0 = 不覆盖
+	void set_delay_us(int us)
+	{
+		delay_us_ = us;
+	}
 
 	// 观测 (测试断言用)
-	[[nodiscard]] double q() const { return q_; }
-	[[nodiscard]] std::uint64_t cmd_count() const { return cmd_count_; }
+	[[nodiscard]] double q() const
+	{
+		return q_;
+	}
+	[[nodiscard]] std::uint64_t cmd_count() const
+	{
+		return cmd_count_;
+	}
 
 	// Two MIT 12-bit fields captured from the same wire frame.
 	std::atomic<unsigned> gains{0};
@@ -96,7 +114,7 @@ private:
 			NodeCommand cmd;
 			if (!unpackCommand(cf.data, cf.can_dlc, cmd, 1.0, type_))
 			{
-				continue;   // 非法帧不应答 (主站计 rx_rejected 无——收不到就没有)
+				continue; // 非法帧不应答 (主站计 rx_rejected 无——收不到就没有)
 			}
 			// 使能/失能/清故障状态推进 (真达妙语义: 0xFB 清故障后回失能态 err=0)
 			if (cmd.mode == NodeMode::kEnable)
@@ -126,11 +144,22 @@ private:
 			}
 			if (silent_)
 			{
-				continue;   // 不应答 → 主站看门狗路径
+				continue; // 不应答 → 主站看门狗路径
 			}
 			NodeFeedback fb;
-			fb.node_id = 0;   // 主站按 CAN ID 分发, D0 低半字节不参与路由
-			fb.error_raw = force_err_.load() != 0 ? force_err_.load() : (enabled_ ? 1u : 0u);
+			fb.node_id = 0; // 主站按 CAN ID 分发, D0 低半字节不参与路由
+			if (force_err_.load() != 0)
+			{
+				fb.error_raw = force_err_.load();
+			}
+			else if (enabled_)
+			{
+				fb.error_raw = 1u;
+			}
+			else
+			{
+				fb.error_raw = 0u;
+			}
 			fb.position = q_.load();
 			fb.speed = dq_.load();
 			fb.tau = 0.0;
@@ -143,13 +172,17 @@ private:
 				out.can_id = recv_id_;
 				out.can_dlc = 8;
 				std::memcpy(out.data, buf, 8);
-				if (::write(sock_, &out, sizeof(out)) != sizeof(out)) continue;
+				if (::write(sock_, &out, sizeof(out)) != sizeof(out))
+				{
+					continue;
+				}
 			}
 		}
 	}
 
-	static constexpr double kDt = 0.002;   // 物理步长 = 命令到达率倒数 (500Hz)
-	std::uint32_t send_id_, recv_id_;
+	static constexpr double kDt = 0.002; // 物理步长 = 命令到达率倒数 (500Hz)
+	std::uint32_t send_id_;
+	std::uint32_t recv_id_;
 	DmMotorType type_;
 	int sock_ = -1;
 	int nonblock_ = 1;

@@ -1,6 +1,5 @@
-#include "unistackbot_statemachine/board_safety.hpp"
-
 #include "unistackbot_protocol/board_protocol.hpp"
+#include "unistackbot_statemachine/board_safety.hpp"
 
 namespace unistackbot_statemachine
 {
@@ -46,7 +45,7 @@ unistackbot_protocol::NodeCommand BoardSafety::enable_command() const
 	unistackbot_protocol::NodeCommand cmd;
 	cmd.mode = unistackbot_protocol::NodeMode::kRun;
 	cmd.watchdog_enable = true;
-	cmd.position = last_fb_.position;   // 锚定实测位 (先例: 使能不产生运动)
+	cmd.position = last_fb_.position; // 锚定实测位 (先例: 使能不产生运动)
 	return cmd;
 }
 
@@ -76,4 +75,4 @@ unistackbot_protocol::NodeCommand BoardSafety::idle_command() const
 	return disable_command();
 }
 
-}  // namespace unistackbot_statemachine
+} // namespace unistackbot_statemachine

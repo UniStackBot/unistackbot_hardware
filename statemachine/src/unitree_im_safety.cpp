@@ -1,6 +1,5 @@
-#include "unistackbot_statemachine/unitree_im_safety.hpp"
-
 #include "unistackbot_protocol/unitree_im_core.hpp"
+#include "unistackbot_statemachine/unitree_im_safety.hpp"
 
 namespace unistackbot_statemachine
 {
@@ -115,8 +114,8 @@ unistackbot_protocol::NodeCommand UnitreeImSafety::enable_command() const
 {
 	unistackbot_protocol::NodeCommand cmd;
 	cmd.mode = unistackbot_protocol::NodeMode::kRun;
-	cmd.position = last_fb_.position;   // 锚定实测位 (防跳变核心)
-	cmd.kp = unistackbot_protocol::unitree_im::kPriorKp;   // 增益先验 (协议轴单一事实源)
+	cmd.position = last_fb_.position;                    // 锚定实测位 (防跳变核心)
+	cmd.kp = unistackbot_protocol::unitree_im::kPriorKp; // 增益先验 (协议轴单一事实源)
 	cmd.kd = unistackbot_protocol::unitree_im::kPriorKd;
 	cmd.speed = 0.0;
 	cmd.tau = 0.0;
@@ -133,8 +132,8 @@ unistackbot_protocol::NodeCommand UnitreeImSafety::disable_command() const
 	cmd.kd = 0.0;
 	cmd.speed = 0.0;
 	cmd.tau = 0.0;
-	cmd.watchdog_enable = true;   // 安全怠速: 停机帧 + 看门狗位
+	cmd.watchdog_enable = true; // 安全怠速: 停机帧 + 看门狗位
 	return cmd;
 }
 
-}  // namespace unistackbot_statemachine
+} // namespace unistackbot_statemachine

@@ -17,18 +17,18 @@
  *       -I../include -I../../protocol/include \
  *       -o /tmp/test_safety && /tmp/test_safety
  */
+#include "unistackbot_protocol/board_protocol.hpp"
+#include "unistackbot_protocol/unitree_im_core.hpp"
+#include "unistackbot_statemachine/node_safety_factory.hpp"
+
 #include <cmath>
 #include <cstdio>
-
-#include "unistackbot_statemachine/node_safety_factory.hpp"
-#include "unistackbot_protocol/unitree_im_core.hpp"
-#include "unistackbot_protocol/board_protocol.hpp"
 
 using unistackbot_protocol::NodeCommand;
 using unistackbot_protocol::NodeFeedback;
 using unistackbot_protocol::NodeMode;
-using unistackbot_statemachine::NodeSafety;
 using unistackbot_statemachine::NeutralState;
+using unistackbot_statemachine::NodeSafety;
 
 namespace
 {
@@ -36,7 +36,7 @@ namespace
 int g_fail = 0;
 int g_case = 0;
 
-void check(bool ok, const char *what)
+void check(bool ok, const char * what)
 {
 	++g_case;
 	if (!ok)
@@ -56,7 +56,7 @@ NodeFeedback fbWith(NodeMode mode, double pos = 0.0, bool timeout = false, unsig
 	return fb;
 }
 
-}  // namespace
+} // namespace
 
 int main()
 {
@@ -64,8 +64,9 @@ int main()
 	check(unistackbot_statemachine::createNodeSafety("no_such") == nullptr, "unknown name -> nullptr (fail-fast)");
 	const auto names = unistackbot_statemachine::availableNodeSafetyMachines();
 	// 注册表加性扩展 (2026-10-21 dm4310/dm4340 进驻): 精确计数断言退役 —— 成员检查
-	bool has_u = false, has_c = false;
-	for (const auto &n : names)
+	bool has_u = false;
+	bool has_c = false;
+	for (const auto & n : names)
 	{
 		has_u = has_u || n == "unitree_im";
 		has_c = has_c || n == "cia402";
@@ -78,7 +79,7 @@ int main()
 		std::printf("%s: %d cases, %d failed\n", "FAIL", g_case, g_fail);
 		return 1;
 	}
-	NodeSafety &s = *ns;   // 全程只握基类指针
+	NodeSafety & s = *ns; // 全程只握基类指针
 
 	// ── ① 四态推进 ──
 	check(s.state() == NeutralState::kUnknown, "initial = OFFLINE");
@@ -107,7 +108,7 @@ int main()
 
 	// ── ② 使能守卫 ──
 	std::unique_ptr<NodeSafety> ns2 = unistackbot_statemachine::createNodeSafety("unitree_im");
-	ns2->update(fbWith(NodeMode::kStop, 1.5));   // DE-ENERGIZED, pos=1.5
+	ns2->update(fbWith(NodeMode::kStop, 1.5)); // DE-ENERGIZED, pos=1.5
 
 	check(ns2->can_enable(), "DE-ENERGIZED can enable");
 	ns2->request_enable();
@@ -136,10 +137,10 @@ int main()
 
 	// 带故障时已有的使能请求被自动清除
 	std::unique_ptr<NodeSafety> ns5 = unistackbot_statemachine::createNodeSafety("unitree_im");
-	ns5->update(fbWith(NodeMode::kStop));         // DE-ENERGIZED
+	ns5->update(fbWith(NodeMode::kStop)); // DE-ENERGIZED
 	ns5->request_enable();
 	check(ns5->enable_requested(), "enable requested before fault");
-	ns5->update(fbWith(NodeMode::kRun, 0.0, false, 0x100u));  // 故障来了
+	ns5->update(fbWith(NodeMode::kRun, 0.0, false, 0x100u)); // 故障来了
 	check(ns5->state() == NeutralState::kFault, "now in FAULT");
 	check(!ns5->enable_requested(), "enable request auto-cleared on fault");
 
@@ -159,15 +160,15 @@ int main()
 	check(ns7->fault_clear_requested(), "fault clear requested");
 	// 非 FAULT 态请求无效
 	std::unique_ptr<NodeSafety> ns8 = unistackbot_statemachine::createNodeSafety("unitree_im");
-	ns8->update(fbWith(NodeMode::kStop));   // DE-ENERGIZED
+	ns8->update(fbWith(NodeMode::kStop)); // DE-ENERGIZED
 	check(!ns8->can_clear_fault(), "non-FAULT cannot clear");
 	ns8->request_fault_clear();
 	check(!ns8->fault_clear_requested(), "non-FAULT clear request rejected");
 	// confirm 守卫: 非 FAULT 或 error 未清时无效
-	ns7->update(fbWith(NodeMode::kStop, 0.0, false, 0x100u));   // 仍带故障
+	ns7->update(fbWith(NodeMode::kStop, 0.0, false, 0x100u)); // 仍带故障
 	ns7->confirm_fault_cleared();
 	check(ns7->state() == NeutralState::kFault, "confirm ignored while error set");
-	ns7->update(fbWith(NodeMode::kStop));                       // error 清了
+	ns7->update(fbWith(NodeMode::kStop)); // error 清了
 	ns7->confirm_fault_cleared();
 	check(ns7->state() == NeutralState::kReady, "confirm with clean fb → READY");
 	check(!ns7->fault_clear_requested(), "confirm consumes request");
@@ -194,12 +195,12 @@ int main()
 		if (board)
 		{
 			NodeFeedback ok_fb;
-			ok_fb.state_raw = (1u << 8) | unistackbot_protocol::kCtrlWordPdMit;   // enable=1, status=0x3
+			ok_fb.state_raw = (1u << 8) | unistackbot_protocol::kCtrlWordPdMit; // enable=1, status=0x3
 			board->update(ok_fb);
 			check(board->state() == NeutralState::kEnabled, "正常帧 kEnabled");
 
 			NodeFeedback cat_fb = ok_fb;
-			cat_fb.state_raw = (1u << 8) | unistackbot_protocol::kCtrlWordCatastrophe;   // status=0x7E
+			cat_fb.state_raw = (1u << 8) | unistackbot_protocol::kCtrlWordCatastrophe; // status=0x7E
 			board->update(cat_fb);
 			check(board->state() == NeutralState::kFault, "灾难位 0x7E → kFault");
 

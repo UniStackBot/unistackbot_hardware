@@ -1,6 +1,5 @@
-#include "unistackbot_statemachine/dm_safety.hpp"
-
 #include "unistackbot_protocol/dm_motor_core.hpp"
+#include "unistackbot_statemachine/dm_safety.hpp"
 
 namespace unistackbot_statemachine
 {
@@ -15,7 +14,7 @@ namespace
 	return err != 0u && err != 1u;
 }
 
-}  // namespace
+} // namespace
 
 void DmSafety::update(const unistackbot_protocol::NodeFeedback & fb)
 {
@@ -147,4 +146,4 @@ unistackbot_protocol::NodeCommand DmSafety::idle_command() const
 	return safety_stop_command();
 }
 
-}  // namespace unistackbot_statemachine
+} // namespace unistackbot_statemachine

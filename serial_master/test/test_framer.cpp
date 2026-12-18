@@ -9,11 +9,11 @@
  *   g++ -std=c++17 -O2 -Wall -Wextra -Wpedantic test_framer.cpp ../src/framer.cpp \
  *       -I../include -I../../protocol/include -o /tmp/test_framer && /tmp/test_framer
  */
-#include <cstdio>
-#include <cstring>
-
 #include "unistackbot_protocol/unitree_im_core.hpp"
 #include "unistackbot_serial/framer.hpp"
+
+#include <cstdio>
+#include <cstring>
 
 using unistackbot_protocol::FrameSpec;
 using unistackbot_protocol::NodeCommand;
@@ -29,7 +29,7 @@ namespace
 int g_fail = 0;
 int g_case = 0;
 
-void check(bool ok, const char *what)
+void check(bool ok, const char * what)
 {
 	++g_case;
 	if (!ok)
@@ -59,7 +59,7 @@ FrameSpec spec()
 	return core.framespec();
 }
 
-}  // namespace
+} // namespace
 
 int main()
 {
@@ -93,7 +93,7 @@ int main()
 	std::memcpy(two + 52, "\xFC\xEE\x01", 3);
 	n = fr3.push(two, sizeof(two), out, 8);
 	check(n == 2, "two frames one push");
-	std::uint8_t tail[23] = {};   // 全零补完残缺帧
+	std::uint8_t tail[23] = {}; // 全零补完残缺帧
 	n = fr3.push(tail, 23, out, 8);
 	check(n == 1, "tail completed next push");
 

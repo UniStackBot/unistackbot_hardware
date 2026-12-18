@@ -7,6 +7,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 
 find_package(yaml-cpp REQUIRED)
+find_package(unistackbot_common REQUIRED)
 find_package(unistackbot_protocol REQUIRED)
 find_package(unistackbot_statemachine REQUIRED)
 
@@ -26,6 +27,7 @@ target_include_directories(${PROJECT_NAME} PUBLIC
 )
 target_link_libraries(${PROJECT_NAME} PRIVATE yaml-cpp)
 target_link_libraries(${PROJECT_NAME} PUBLIC
+  unistackbot_common::unistackbot_common
   unistackbot_protocol::unistackbot_protocol
   unistackbot_statemachine::unistackbot_statemachine
 )

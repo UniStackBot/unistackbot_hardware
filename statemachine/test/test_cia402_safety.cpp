@@ -16,10 +16,10 @@
  *       ../src/unitree_im_safety.cpp ../src/cia402_safety.cpp ../src/node_safety_factory.cpp \
  *       -I../include -I../../protocol/include -o /tmp/test_cia402 && /tmp/test_cia402
  */
-#include <cstdio>
-
 #include "unistackbot_statemachine/cia402_safety.hpp"
 #include "unistackbot_statemachine/node_safety_factory.hpp"
+
+#include <cstdio>
 
 using unistackbot_protocol::NodeCommand;
 using unistackbot_protocol::NodeFeedback;
@@ -34,7 +34,7 @@ namespace
 int g_fail = 0;
 int g_case = 0;
 
-void check(bool ok, const char *what)
+void check(bool ok, const char * what)
 {
 	++g_case;
 	if (!ok)
@@ -55,21 +55,20 @@ NodeFeedback swFb(std::uint32_t sw, std::uint32_t err = 0u, double pos = 0.0)
 }
 
 // 标准 statusword 值 (低 7 位组合)
-constexpr std::uint32_t kSwSOS = 0x40;    // Switch On Disabled
-constexpr std::uint32_t kSwRTSO = 0x21;   // Ready To Switch On
-constexpr std::uint32_t kSwSO = 0x23;     // Switched On
-constexpr std::uint32_t kSwOE = 0x27;     // Operation Enabled
-constexpr std::uint32_t kSwQSA = 0x07;    // Quick Stop Active
-constexpr std::uint32_t kSwFRA = 0x0F;    // Fault Reaction Active
-constexpr std::uint32_t kSwFault = 0x08;  // Fault
+constexpr std::uint32_t kSwSOS = 0x40;   // Switch On Disabled
+constexpr std::uint32_t kSwRTSO = 0x21;  // Ready To Switch On
+constexpr std::uint32_t kSwSO = 0x23;    // Switched On
+constexpr std::uint32_t kSwOE = 0x27;    // Operation Enabled
+constexpr std::uint32_t kSwQSA = 0x07;   // Quick Stop Active
+constexpr std::uint32_t kSwFRA = 0x0F;   // Fault Reaction Active
+constexpr std::uint32_t kSwFault = 0x08; // Fault
 
-}  // namespace
+} // namespace
 
 int main()
 {
 	// ── ⓪ 工厂 ──
-	std::unique_ptr<unistackbot_statemachine::NodeSafety> ns =
-		unistackbot_statemachine::createNodeSafety("cia402");
+	std::unique_ptr<unistackbot_statemachine::NodeSafety> ns = unistackbot_statemachine::createNodeSafety("cia402");
 	check(ns != nullptr, "factory creates cia402");
 	if (!ns)
 	{
@@ -78,14 +77,15 @@ int main()
 	const auto names = unistackbot_statemachine::availableNodeSafetyMachines();
 	// 注册表加性扩展 (2026-10-21 dm4310/dm4340 进驻): 精确计数断言退役
 	check(names.size() >= 2, "registry has two machines");
-	bool has_u = false, has_c = false;
-	for (const auto &n : names)
+	bool has_u = false;
+	bool has_c = false;
+	for (const auto & n : names)
 	{
 		has_u = has_u || n == "unitree_im";
 		has_c = has_c || n == "cia402";
 	}
 	check(has_u && has_c, "registry lists both");
-	Cia402Safety &s = static_cast<Cia402Safety &>(*ns);
+	Cia402Safety & s = static_cast<Cia402Safety &>(*ns);
 
 	// ── ① 七态解码 + 粗态投影 ──
 	s.update(swFb(kSwSOS));
@@ -117,7 +117,7 @@ int main()
 	check(s.state() == NeutralState::kFault, "Fault → kFault");
 
 	// ── ② 三步使能链 ──
-	s.update(swFb(kSwSOS, 0u, 1.25));   // 回 SOS, 实测位 1.25
+	s.update(swFb(kSwSOS, 0u, 1.25)); // 回 SOS, 实测位 1.25
 	check(s.can_enable(), "SOS can enable");
 	s.request_enable();
 	check(s.enable_requested(), "enable requested");
@@ -127,7 +127,7 @@ int main()
 	check(c1.mode == NodeMode::kRun, "chain step1 mode=RUN");
 	check(c1.position == 1.25, "target pos anchored to measured");
 
-	s.update(swFb(kSwRTSO));            // 设备确认第一步
+	s.update(swFb(kSwRTSO)); // 设备确认第一步
 	check(s.native_state() == Cia402State::kReadyToSwitchOn, "chain: RTSO reached");
 	check(s.enable_requested(), "request alive mid-chain (机器自持)");
 
@@ -146,15 +146,15 @@ int main()
 	check(c4.cmd_raw == 0x0F, "post-enable hold frame");
 
 	// ── ③ 故障与复位链 ──
-	s.update(swFb(kSwFault, 0x1234u));   // 故障 + 错误寄存器非零
+	s.update(swFb(kSwFault, 0x1234u)); // 故障 + 错误寄存器非零
 	check(s.state() == NeutralState::kFault, "Fault → kFault");
-	s.update(swFb(kSwFault));            // 错误寄存器清了, statusword 仍 Fault
+	s.update(swFb(kSwFault)); // 错误寄存器清了, statusword 仍 Fault
 	check(s.state() == NeutralState::kFault, "device-sticky: statusword 仍 Fault");
 	check(!s.can_enable(), "FAULT cannot enable");
 
 	s.request_fault_clear();
 	check(s.fault_clear_requested(), "clear requested");
-	s.update(swFb(kSwSOS));              // 复位生效 (codec 将发 0x80), statusword 离开 Fault
+	s.update(swFb(kSwSOS)); // 复位生效 (codec 将发 0x80), statusword 离开 Fault
 	check(s.state() == NeutralState::kReady, "device left fault → kReady");
 	check(!s.fault_clear_requested(), "clear request acknowledged by statusword");
 
@@ -170,7 +170,7 @@ int main()
 
 	// ── ⑥ 未知 statusword 组合: 原生态保持 ──
 	s.update(swFb(kSwRTSO));
-	s.update(swFb(0x5555u));   // 过渡期杂值 (高位告警等)
+	s.update(swFb(0x5555u)); // 过渡期杂值 (高位告警等)
 	check(s.native_state() == Cia402State::kReadyToSwitchOn, "unknown sw → native held");
 
 	std::printf("%s: %d cases, %d failed\n", g_fail == 0 ? "PASS" : "FAIL", g_case, g_fail);

@@ -14,27 +14,28 @@
  *   [P8]   FakeMotor 死后 rx 恒 0 而 tx 增长 (无自环污染)
 */
 
+#include "fake_motor.hpp"
+#include "unistackbot_bus/master_base.hpp"
+#include "unistackbot_canfd/canfd_master.hpp"
+
 #include <chrono>
 #include <cstdio>
 #include <thread>
 
-#include "fake_motor.hpp"
-#include "unistackbot_canfd/canfd_master.hpp"
-#include "unistackbot_bus/master_base.hpp"
-
 using unistackbot_bus::MasterConfig;
 using unistackbot_bus::NodeSnapshot;
 using unistackbot_bus::NodeSpec;
+using unistackbot_canfd::CanFdMaster;
 using unistackbot_protocol::NodeCommand;
 using unistackbot_protocol::NodeMode;
 using unistackbot_statemachine::NeutralState;
-using unistackbot_canfd::CanFdMaster;
 
 namespace
 {
-int g_case = 0, g_fail = 0;
+int g_case = 0;
+int g_fail = 0;
 
-void check(bool ok, const char *what)
+void check(bool ok, const char * what)
 {
 	++g_case;
 	if (!ok)
@@ -49,16 +50,16 @@ void spin(std::int64_t ms)
 	std::this_thread::sleep_for(std::chrono::milliseconds(ms));
 }
 
-MasterConfig makeCfg(const char *master_if)
+MasterConfig makeCfg(const char * master_if)
 {
 	MasterConfig cfg;
 	cfg.endpoint = master_if;
 	cfg.rate_hz = 500.0;
 	cfg.protocol = "dm4310";
 	cfg.statemachine = "dm4310";
-	cfg.thread_priority = 0;   // 测试环境无 rtprio 权限 → rt_tune 优雅降级
+	cfg.thread_priority = 0; // 测试环境无 rtprio 权限 → rt_tune 优雅降级
 	cfg.cpu_affinity = -1;
-	cfg.stale_cycles = 50;     // @500Hz = 100ms
+	cfg.stale_cycles = 50; // @500Hz = 100ms
 	NodeSpec a;
 	a.id = 0x01;
 	a.ratio = 1.0;
@@ -73,39 +74,39 @@ MasterConfig makeCfg(const char *master_if)
 	return cfg;
 }
 
-std::vector<NodeSnapshot> states(CanFdMaster &m)
+std::vector<NodeSnapshot> states(CanFdMaster & m)
 {
 	std::vector<NodeSnapshot> out(2);
 	(void)m.take_state(out);
 	return out;
 }
-}  // namespace
+} // namespace
 
 int main(int argc, char ** argv)
 {
 	// 接口参数: argv[1]=主站接口 argv[2]=FakeMotor 接口 (默认 can0/can1 物理环回台架;
 	// vcan 单接口时传 vcan0 vcan0)
-	const char *master_if = argc > 1 ? argv[1] : "can0";
-	const char *motor_if = argc > 2 ? argv[2] : "can1";
+	const char * master_if = argc > 1 ? argv[1] : "can0";
+	const char * motor_if = argc > 2 ? argv[2] : "can1";
 	std::printf("台架: 主站@%s ↔ FakeMotor@%s (物理环回线)\n", master_if, motor_if);
 
 	// ---- [装配] 校验拒绝路径 (配置错误不碰硬件) ----
 	{
 		CanFdMaster m;
 		MasterConfig cfg = makeCfg(master_if);
-		cfg.nodes[0].can_send_id = 0;   // 缺 send_id
+		cfg.nodes[0].can_send_id = 0; // 缺 send_id
 		check(!m.start(cfg), "装配: CAN send_id=0 拒绝");
 	}
 	{
 		CanFdMaster m;
 		MasterConfig cfg = makeCfg(master_if);
-		cfg.nodes[1].can_recv_id = cfg.nodes[0].can_recv_id;   // recv 撞车
+		cfg.nodes[1].can_recv_id = cfg.nodes[0].can_recv_id; // recv 撞车
 		check(!m.start(cfg), "装配: recv_id 重复拒绝 (分发键)");
 	}
 	{
 		CanFdMaster m;
 		MasterConfig cfg = makeCfg(master_if);
-		cfg.endpoint = "no_such_can";   // 接口不存在
+		cfg.endpoint = "no_such_can"; // 接口不存在
 		check(!m.start(cfg), "装配: 未知接口拒绝");
 	}
 	{
@@ -123,7 +124,8 @@ int main(int argc, char ** argv)
 		using unistackbot_bus::TimingMode;
 		auto unsupported = cfg;
 		check(m.timing_capabilities().supports(TimingMode::kDetached), "detached capability");
-		for (auto mode : {TimingMode::kTimeGrid, TimingMode::kPhaseLock, TimingMode::kHardwarePaced}) {
+		for (auto mode : {TimingMode::kTimeGrid, TimingMode::kPhaseLock, TimingMode::kHardwarePaced})
+		{
 			unsupported.timing_mode = mode;
 			check(!m.start(unsupported), "reject unsupported timing before transport open");
 		}
@@ -150,11 +152,9 @@ int main(int argc, char ** argv)
 	spin(240);
 	const auto snapshot = states(m);
 	const auto later = snapshot[0];
-	check(later.sequence > live.sequence && live.sequence && !later.sample_stamp_valid &&
-		!later.sample_stamp_ns, "CAN sequence, no device clock");
-	check(live.valid && live.stamp_ns && later.valid && later.stamp_ns > live.stamp_ns,
-		"RX monotonic stamp advances");
-	spin(10);   // ~150 拍
+	check(later.sequence > live.sequence && live.sequence && !later.sample_stamp_valid && !later.sample_stamp_ns, "CAN sequence, no device clock");
+	check(live.valid && live.stamp_ns && later.valid && later.stamp_ns > live.stamp_ns, "RX monotonic stamp advances");
+	spin(10); // ~150 拍
 	{
 		const auto t = m.telemetry();
 		check(t.tx_frames > 100, "P1 红线: 每拍必发 (tx>100 @150 拍)");
@@ -177,7 +177,7 @@ int main(int argc, char ** argv)
 		cmds[0].position = 1.0;
 		cmds[0].speed = 0.0;
 		cmds[0].kp = 6.25;
-		cmds[0].kd = 5.0;   // 临界阻尼 (ζ=1, kdMax 内)
+		cmds[0].kd = 5.0; // 临界阻尼 (ζ=1, kdMax 内)
 		cmds[0].tau = 0.0;
 		cmds[0].speed = 0.25;
 		cmds[0].tau = 0.5;
@@ -189,28 +189,27 @@ int main(int argc, char ** argv)
 		check((live_bits >> 12) > 2047 && (live_bits & 4095) > 2047, "CAN live velocity/torque");
 		spin(220);
 		const auto safe_gain = motor1.gains.load();
-		check((live_gain >> 12) == 51 && (live_gain & 4095) == 4095 &&
-			(safe_gain >> 12) == 81 && (safe_gain & 4095) == 2457, "CAN dynamic and deadline gains");
-		for (double x : {-1.,16.}) {
+		check((live_gain >> 12) == 51 && (live_gain & 4095) == 4095 && (safe_gain >> 12) == 81 && (safe_gain & 4095) == 2457, "CAN dynamic and deadline gains");
+		for (double x : {-1., 16.})
+		{
 			cmds[0].kp = x;
 			m.publish_cmd(cmds);
 			spin(30);
 			check(motor1.gains == safe_gain && motor1.velocity_torque == 0x7ff7ffu, "CAN invalid gain hold");
 		}
 		cmds[0].kp = 6.25;
-		check(motor1.velocity_torque == 0x7ff7ffu && m.timing_stats().deadline_misses,
-			"CAN deadline: zero velocity/torque wire codes");
+		check(motor1.velocity_torque == 0x7ff7ffu && m.timing_stats().deadline_misses, "CAN deadline: zero velocity/torque wire codes");
 		m.publish_cmd(cmds);
 		spin(30);
 		check(motor1.velocity_torque == live_bits, "CAN fresh command resumes");
 		cmds[0].speed = cmds[0].tau = 0;
 		m.publish_cmd(cmds);
-		spin(2000);   // ~1000 拍 PD 收敛 (ω=2.5, ~5 时间常数)
+		spin(2000); // ~1000 拍 PD 收敛 (ω=2.5, ~5 时间常数)
 		const auto timing = m.timing_stats();
-		check(timing.tx_cycles > 1 && timing.period_target_ns && timing.period_min_ns &&
-			timing.period_p99_ns <= timing.period_max_ns && timing.cmd_wait_count &&
-			timing.cmd_wait_min_ns <= timing.cmd_wait_p99_ns && timing.cmd_wait_p99_ns <= timing.cmd_wait_max_ns &&
-			timing.repeated_cmd_cycles, "TX period, new command latency and repeated cycles");
+		check(
+			timing.tx_cycles > 1 && timing.period_target_ns && timing.period_min_ns && timing.period_p99_ns <= timing.period_max_ns && timing.cmd_wait_count &&
+				timing.cmd_wait_min_ns <= timing.cmd_wait_p99_ns && timing.cmd_wait_p99_ns <= timing.cmd_wait_max_ns && timing.repeated_cmd_cycles,
+			"TX period, new command latency and repeated cycles");
 		auto st = states(m);
 		check(st[0].fb.position > 0.9 && st[0].fb.position < 1.1, "位置收敛 (FakeMotor PD 跟踪)");
 		check(st[1].state == NeutralState::kReady, "节点2 idle 帧不使能");
@@ -238,10 +237,10 @@ int main(int argc, char ** argv)
 	check(states(m)[0].state == NeutralState::kReady, "重启后 FakeMotor 回显恢复");
 
 	// ---- [故障] force_err → FAULT 粘性 → fault_clear 握手 ----
-	motor1.set_force_err(0x8);   // 过压
+	motor1.set_force_err(0x8); // 过压
 	spin(200);
 	check(states(m)[0].state == NeutralState::kFault, "err=8 → kFault");
-	motor1.set_force_err(0);   // 电机侧恢复干净
+	motor1.set_force_err(0); // 电机侧恢复干净
 	spin(200);
 	check(states(m)[0].state == NeutralState::kFault, "FAULT 粘性 (不自动恢复)");
 	// FAULT 期 enable 意图失效 (P0: 维护后不惊喜上电)
@@ -254,13 +253,12 @@ int main(int argc, char ** argv)
 
 	// ---- [陈旧] silent → kUnknown 信念撤销 ----
 	motor1.set_silent(true);
-	spin(300);   // > stale_cycles (100ms)
+	spin(300); // > stale_cycles (100ms)
 	const auto stale = states(m)[0];
 	spin(30);
 	const auto frozen = states(m)[0];
 	check(stale.sequence && stale.sequence == frozen.sequence, "CAN stale sequence frozen");
-	check(!stale.valid && stale.stamp_ns && !frozen.valid && frozen.stamp_ns == stale.stamp_ns,
-		"stale RX stamp frozen");
+	check(!stale.valid && stale.stamp_ns && !frozen.valid && frozen.stamp_ns == stale.stamp_ns, "stale RX stamp frozen");
 	check(states(m)[0].state == NeutralState::kUnknown, "silent→kUnknown (陈旧覆盖)");
 	check(m.state() == NeutralState::kUnknown, "段级 state worst-of → kUnknown");
 	motor1.set_silent(false);
@@ -271,7 +269,7 @@ int main(int argc, char ** argv)
 	{
 		motor1.set_silent(true);
 		motor2.set_silent(true);
-		spin(100);   // 静默前的在途帧落账 (竞态防御: rx0 快照前吃掉 straggler)
+		spin(100); // 静默前的在途帧落账 (竞态防御: rx0 快照前吃掉 straggler)
 		const std::uint64_t rx0 = m.telemetry().rx_frames;
 		const std::uint64_t tx0 = m.telemetry().tx_frames;
 		spin(200);

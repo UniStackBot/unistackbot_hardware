@@ -1,19 +1,18 @@
+#include "rt_tune/rt_tune.hpp"
+#include "unistackbot_bus/master_factory.hpp"
+#include "unistackbot_protocol/board_protocol.hpp"
+#include "unistackbot_udp_board/board_assembly.hpp"
 #include "unistackbot_udp_board/udp_master.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
 
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
-
-#include <algorithm>
-#include <cmath>
-#include <cstring>
-
-#include "rt_tune/rt_tune.hpp"
-#include "unistackbot_bus/master_factory.hpp"
-#include "unistackbot_udp_board/board_assembly.hpp"
-#include "unistackbot_protocol/board_protocol.hpp"
 
 namespace unistackbot_udp_board
 {
@@ -27,8 +26,7 @@ namespace
 {
 inline std::uint64_t nowNs()
 {
-	return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-		std::chrono::steady_clock::now().time_since_epoch()).count());
+	return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
 }
 
 inline std::uint8_t bitsOf(const bool (&v)[4])
@@ -40,14 +38,14 @@ inline std::uint8_t bitsOf(const bool (&v)[4])
 	}
 	return bits;
 }
-}   // namespace
+} // namespace
 
 UdpMaster::~UdpMaster()
 {
 	stop();
 }
 
-bool UdpMaster::openSocket(const std::string &endpoint)
+bool UdpMaster::openSocket(const std::string & endpoint)
 {
 	// endpoint = "dest_ip:dest_port[:bind_port]"
 	const auto c1 = endpoint.find(':');
@@ -59,8 +57,7 @@ bool UdpMaster::openSocket(const std::string &endpoint)
 	std::string rest = endpoint.substr(c1 + 1);
 	const auto c2 = rest.find(':');
 	const int dest_port = std::atoi(rest.substr(0, c2 == std::string::npos ? rest.size() : c2).c_str());
-	bind_port_ = static_cast<std::uint16_t>(c2 == std::string::npos ? dest_port
-		: std::atoi(rest.substr(c2 + 1).c_str()));
+	bind_port_ = static_cast<std::uint16_t>(c2 == std::string::npos ? dest_port : std::atoi(rest.substr(c2 + 1).c_str()));
 	if (dest_port <= 0 || bind_port_ == 0)
 	{
 		return false;
@@ -89,21 +86,22 @@ bool UdpMaster::openSocket(const std::string &endpoint)
 	return true;
 }
 
-bool UdpMaster::start(const MasterConfig &cfg)
+bool UdpMaster::start(const MasterConfig & cfg)
 {
 	if (running_.load())
 	{
 		return false;
 	}
-	if (!timing_.configure(cfg, timing_capabilities())) return false;
+	if (!timing_.configure(cfg, timing_capabilities()))
+	{
+		return false;
+	}
 	if (!(cfg.rate_hz > 0.0) || cfg.endpoint.empty() || cfg.nodes.empty())
 	{
 		return false;
 	}
 	// 槽上限 = 协议帧容量 (单一事实源住 board_protocol.hpp, 不在此复写数字)
-	constexpr std::size_t kMaxSlots =
-		unistackbot_protocol::kArmBusCount * unistackbot_protocol::kArmMotorsPerBus +
-		unistackbot_protocol::kChassisMotorCount;
+	constexpr std::size_t kMaxSlots = unistackbot_protocol::kArmBusCount * unistackbot_protocol::kArmMotorsPerBus + unistackbot_protocol::kChassisMotorCount;
 	if (cfg.nodes.size() > kMaxSlots)
 	{
 		return false;
@@ -142,17 +140,19 @@ bool UdpMaster::start(const MasterConfig &cfg)
 	{
 		const auto & spec = cfg.nodes[i];
 		const auto & slot = cfg.board_layout.slots[i];
-		if (!spec.validGains() || !spec.acceptsGains(slot.pcl_kp, slot.pcl_kd) ||
-			(spec.dynamic_gains && (spec.default_kp > 1023.5 || spec.default_kd > 51.15))) return false;
-		const std::string &proto = cfg.nodes[i].protocol.empty() ? cfg.protocol : cfg.nodes[i].protocol;
+		if (!spec.validGains() || !spec.acceptsGains(slot.pcl_kp, slot.pcl_kd) || (spec.dynamic_gains && (spec.default_kp > 1023.5 || spec.default_kd > 51.15)))
+		{
+			return false;
+		}
+		const std::string & proto = cfg.nodes[i].protocol.empty() ? cfg.protocol : cfg.nodes[i].protocol;
 		if (proto != "udp_board")
 		{
-			return false;   // 诊断: 节点 [i] 协议名非 udp_board
+			return false; // 诊断: 节点 [i] 协议名非 udp_board
 		}
-		const std::string &sm = cfg.nodes[i].statemachine.empty() ? cfg.statemachine : cfg.nodes[i].statemachine;
+		const std::string & sm = cfg.nodes[i].statemachine.empty() ? cfg.statemachine : cfg.nodes[i].statemachine;
 		if (sm.empty())
 		{
-			return false;   // A批 R4: bus4 节点须装配层显式给 udp_board_chassis (按 slot kind)
+			return false; // A批 R4: bus4 节点须装配层显式给 udp_board_chassis (按 slot kind)
 		}
 	}
 	if (!openSocket(cfg.endpoint))
@@ -163,9 +163,7 @@ bool UdpMaster::start(const MasterConfig &cfg)
 	layout_ = cfg.board_layout;
 	nodes_ = cfg.nodes;
 	period_ = std::chrono::nanoseconds(static_cast<std::int64_t>(1e9 / cfg.rate_hz));
-	fb_timeout_ns_ = cfg.board_feedback_timeout_s > 0.0
-		? static_cast<std::uint64_t>(cfg.board_feedback_timeout_s * 1e9)
-		: 500000000ull;
+	fb_timeout_ns_ = cfg.board_feedback_timeout_s > 0.0 ? static_cast<std::uint64_t>(cfg.board_feedback_timeout_s * 1e9) : 500000000ull;
 	pump_prio_ = cfg.thread_priority;
 	pump_cpu_ = cfg.cpu_affinity;
 	// 每总线模式握手初值 + 在册槽统计 (R9: 确认 = 全部在册槽, 非任一)
@@ -203,14 +201,14 @@ bool UdpMaster::start(const MasterConfig &cfg)
 	{
 		if (word_[b] == unistackbot_protocol::kCtrlWordPcl && pcl_wanted_[b])
 		{
-			pcl_pending_[b] = true;   // HAL 流程: 0x72 补充字先于模式字 (§11.3/待实机)
+			pcl_pending_[b] = true; // HAL 流程: 0x72 补充字先于模式字 (§11.3/待实机)
 			pcl_done_[b] = false;
 		}
 	}
 	safety_.clear();
 	for (std::size_t i = 0; i < n_; ++i)
 	{
-		const std::string &sm = cfg.nodes[i].statemachine.empty() ? cfg.statemachine : cfg.nodes[i].statemachine;
+		const std::string & sm = cfg.nodes[i].statemachine.empty() ? cfg.statemachine : cfg.nodes[i].statemachine;
 		safety_.push_back(unistackbot_statemachine::createNodeSafety(sm));
 		if (!safety_.back())
 		{
@@ -231,7 +229,7 @@ bool UdpMaster::start(const MasterConfig &cfg)
 	node_chassis_.assign(n_, false);
 	for (std::size_t i = 0; i < n_; ++i)
 	{
-		idle_[i] = safety_[i]->idle_command();   // 安全怠速 (start 后未发命令的驻留帧)
+		idle_[i] = safety_[i]->idle_command(); // 安全怠速 (start 后未发命令的驻留帧)
 		node_bus_[i] = layout_.slots[i].bus < 3 ? layout_.slots[i].bus : 3;
 		node_chassis_[i] = node_bus_[i] == 3;
 	}
@@ -255,7 +253,11 @@ bool UdpMaster::start(const MasterConfig &cfg)
 	reset_done_beat_ = 0;
 	beat_ = 0;
 	running_.store(true, std::memory_order_release);
-	pump_ = std::thread([this]() { pumpMain(); });
+	pump_ = std::thread(
+		[this]()
+		{
+			pumpMain();
+		});
 	return true;
 }
 
@@ -313,7 +315,7 @@ void UdpMaster::pumpMain()
 		}
 		if (quick_stop_wanted_.exchange(false, std::memory_order_acq_rel))
 		{
-			stop_latched_ = true;   // R3: 锁存; 单节点 enable 不清, 出口=复位事务
+			stop_latched_ = true; // R3: 锁存; 单节点 enable 不清, 出口=复位事务
 		}
 		if (fault_clear_wanted_.exchange(false, std::memory_order_acq_rel))
 		{
@@ -321,17 +323,17 @@ void UdpMaster::pumpMain()
 			for (auto & s : safety_)
 			{
 				s->request_fault_clear();
-				any_fault = any_fault || s->fault_clear_requested();   // 仅 FAULT 机受理
+				any_fault = any_fault || s->fault_clear_requested(); // 仅 FAULT 机受理
 			}
-			recovery_pending_ = true;   // R3: 事务完成时解锁停止锁存+作废旧命令
+			recovery_pending_ = true; // R3: 事务完成时解锁停止锁存+作废旧命令
 			if (any_fault)
 			{
-				reset_beats_left_ = 2;   // 复位拍 ×2 (单拍可能被板内时序吞)
+				reset_beats_left_ = 2; // 复位拍 ×2 (单拍可能被板内时序吞)
 				for (std::size_t b = 0; b < 4; ++b)
 				{
 					pcl_done_[b] = !(word_[b] == unistackbot_protocol::kCtrlWordPcl && pcl_wanted_[b]);
 					pcl_pending_[b] = !pcl_done_[b];
-					confirmed_[b] = false;   // 板复位后模式可能已丢: 重新握手后才放行运动
+					confirmed_[b] = false; // 板复位后模式可能已丢: 重新握手后才放行运动
 				}
 			}
 			// 无 FAULT 时 = recovery-only 事务: 不打扰板 (不发复位拍/不重握手),
@@ -346,28 +348,25 @@ void UdpMaster::pumpMain()
 		{
 			sockaddr_in from{};
 			socklen_t flen = sizeof(from);
-			const ssize_t r = recvfrom(sock_, scratch_, sizeof(scratch_), MSG_DONTWAIT,
-				reinterpret_cast<sockaddr *>(&from), &flen);
+			const ssize_t r = recvfrom(sock_, scratch_, sizeof(scratch_), MSG_DONTWAIT, reinterpret_cast<sockaddr *>(&from), &flen);
 			if (r < 0)
 			{
-				break;   // EAGAIN: 排空完成
+				break; // EAGAIN: 排空完成
 			}
 			if (r != static_cast<ssize_t>(sizeof(rx_)))
 			{
-				continue;   // 短包/超长: 拒收, 不覆盖, 继续排空
+				continue; // 短包/超长: 拒收, 不覆盖, 继续排空
 			}
-			if (from.sin_addr.s_addr != board_addr_.sin_addr.s_addr ||
-				from.sin_port != board_addr_.sin_port)
+			if (from.sin_addr.s_addr != board_addr_.sin_addr.s_addr || from.sin_port != board_addr_.sin_port)
 			{
-				continue;   // 陌生来源: 拒收, 不覆盖, 继续排空
+				continue; // 陌生来源: 拒收, 不覆盖, 继续排空
 			}
-			std::memcpy(rx_, scratch_, sizeof(rx_));   // 合格字节提交 (仅此刻写 rx_)
+			std::memcpy(rx_, scratch_, sizeof(rx_)); // 合格字节提交 (仅此刻写 rx_)
 			have = true;
 		}
-		if (have && unistackbot_protocol::decodeBoardResponseV2(rx_, sizeof(rx_), layout_,
-			unistackbot_protocol::kRunResponseId, fb_buf_.data(), n_))
+		if (have && unistackbot_protocol::decodeBoardResponseV2(rx_, sizeof(rx_), layout_, unistackbot_protocol::kRunResponseId, fb_buf_.data(), n_))
 		{
-			last_rx_ns_.store(now, std::memory_order_relaxed);   // 仅合格新反馈推进
+			last_rx_ns_.store(now, std::memory_order_relaxed); // 仅合格新反馈推进
 			rx_count_.fetch_add(1, std::memory_order_relaxed);
 			// D1-R2: 聚合用原三层规则 (kFault > kQuickStop > kUnknown > 首节点态)
 			NeutralState agg = NeutralState::kReady;
@@ -377,18 +376,16 @@ void UdpMaster::pumpMain()
 				// kNeverSeen 由交换层初值承载: 首帧前状态机吃不到数据 (无 update 调用)
 				safety_[i]->update(fb_buf_[i]);
 				// R5 清故障事务: 复位拍完成后到达的合格帧 + error==0 + status≠0x7E
-				if (safety_[i]->fault_clear_requested() && fb_buf_[i].error_raw == 0u &&
-					(fb_buf_[i].state_raw & 0xFFu) != unistackbot_protocol::kCtrlWordCatastrophe &&
-					beat_ > reset_done_beat_)
+				if (safety_[i]->fault_clear_requested() && fb_buf_[i].error_raw == 0u && (fb_buf_[i].state_raw & 0xFFu) != unistackbot_protocol::kCtrlWordCatastrophe && beat_ > reset_done_beat_)
 				{
 					safety_[i]->acknowledge_fault_clear();
-					safety_[i]->confirm_fault_cleared();   // 复位后证据: FAULT 解除
+					safety_[i]->confirm_fault_cleared(); // 复位后证据: FAULT 解除
 				}
 				snap_[i].fb = fb_buf_[i];
 				snap_[i].state = safety_[i]->state();
-				snap_[i].valid = true;        // R2: 合格新反馈 → 有效
+				snap_[i].valid = true; // R2: 合格新反馈 → 有效
 				++snap_[i].sequence;
-				snap_[i].stamp_ns = now;      // R2: 数据接收时刻 (单调)
+				snap_[i].stamp_ns = now; // R2: 数据接收时刻 (单调)
 				const NeutralState st = snap_[i].state;
 				if (!any)
 				{
@@ -396,23 +393,20 @@ void UdpMaster::pumpMain()
 					any = true;
 					continue;
 				}
-				if (st == NeutralState::kFault ||
-					(st == NeutralState::kQuickStop && agg != NeutralState::kFault) ||
-					(st == NeutralState::kUnknown && agg != NeutralState::kFault &&
-						agg != NeutralState::kQuickStop))
+				if (st == NeutralState::kFault || (st == NeutralState::kQuickStop && agg != NeutralState::kFault) ||
+					(st == NeutralState::kUnknown && agg != NeutralState::kFault && agg != NeutralState::kQuickStop))
 				{
 					agg = st;
 				}
 			}
-			worst_state_.store(static_cast<std::uint8_t>(any ? agg : NeutralState::kUnknown),
-				std::memory_order_relaxed);
+			worst_state_.store(static_cast<std::uint8_t>(any ? agg : NeutralState::kUnknown), std::memory_order_relaxed);
 			// 模式确认扫描 (R9: 该总线**全部在册槽** status==期望字才确认——一个电机
 			// 确认不证明其余已配置; HAL sendAndVerify 同口径)
 			for (std::size_t b = 0; b < 4; ++b)
 			{
 				if (word_[b] == 0u || bus_slots_[b] == 0u)
 				{
-					continue;   // 未配置总线/总线无在册槽: 不确认
+					continue; // 未配置总线/总线无在册槽: 不确认
 				}
 				std::size_t ok_word = 0;
 				std::size_t ok_pcl = 0;
@@ -422,15 +416,12 @@ void UdpMaster::pumpMain()
 					{
 						continue;
 					}
-					const std::uint32_t status = b < 3
-						? (fb_buf_[i].state_raw & 0xFFu)
-						: (fb_buf_[i].state_raw & 0xFFFFu);
+					const std::uint32_t status = b < 3 ? (fb_buf_[i].state_raw & 0xFFu) : (fb_buf_[i].state_raw & 0xFFFFu);
 					if (status == word_[b])
 					{
 						++ok_word;
 					}
-					if (pcl_pending_[b] && status == 0x72u &&
-						(b >= 3 || pcl_params_[b][layout_.slots[i].motor].enable))
+					if (pcl_pending_[b] && status == 0x72u && (b >= 3 || pcl_params_[b][layout_.slots[i].motor].enable))
 					{
 						++ok_pcl;
 					}
@@ -452,8 +443,7 @@ void UdpMaster::pumpMain()
 
 		// ── R3 恢复事务完成判据: 复位拍已发完 + 复位后已有合格帧 + 已配置总线全部
 		//    重新确认 → 解锁停止锁存 + 作废此前的命令流 (旧目标不复活) ──
-		if (recovery_pending_ && reset_beats_left_ == 0 && beat_ > reset_done_beat_ &&
-			last_rx_ns_.load(std::memory_order_relaxed) > 0)
+		if (recovery_pending_ && reset_beats_left_ == 0 && beat_ > reset_done_beat_ && last_rx_ns_.load(std::memory_order_relaxed) > 0)
 		{
 			bool buses_ok = true;
 			for (std::size_t b = 0; b < 4; ++b)
@@ -467,7 +457,7 @@ void UdpMaster::pumpMain()
 			{
 				recovery_pending_ = false;
 				stop_latched_ = false;
-				invalidated_cmd_seq_ = cmd_ch_.seq();   // 恢复后须新 publish_cmd
+				invalidated_cmd_seq_ = cmd_ch_.seq(); // 恢复后须新 publish_cmd
 			}
 		}
 		stop_latched_a_.store(stop_latched_, std::memory_order_relaxed);
@@ -484,7 +474,7 @@ void UdpMaster::pumpMain()
 				snap_[i].valid = false;
 			}
 			worst_state_.store(static_cast<std::uint8_t>(NeutralState::kUnknown), std::memory_order_relaxed);
-			state_ch_.publish(snap_);   // 失鲜发布一次 (旧反馈重读不刷新)
+			state_ch_.publish(snap_); // 失鲜发布一次 (旧反馈重读不刷新)
 		}
 		prev_fresh_ = fb_fresh;
 
@@ -496,8 +486,7 @@ void UdpMaster::pumpMain()
 			// A bounded read miss leaves the previous frame and sequence intact.
 			(void)cmd_ch_.read(cmd_rx_.data(), cmd_rx_.size(), last_cmd_seq_, &cmd_publish_ns_);
 		}
-		const bool cmd_live = last_cmd_seq_ != invalidated_cmd_seq_ &&
-			cmd_ch_.frameKind(last_cmd_seq_) == decltype(cmd_ch_)::FrameKind::kLive;
+		const bool cmd_live = last_cmd_seq_ != invalidated_cmd_seq_ && cmd_ch_.frameKind(last_cmd_seq_) == decltype(cmd_ch_)::FrameKind::kLive;
 		const bool expired = cmd_live && timing_.expired(nowNs(), cmd_publish_ns_);
 
 		for (std::size_t i = 0; i < n_; ++i)
@@ -508,11 +497,11 @@ void UdpMaster::pumpMain()
 			NodeCommand eff{};
 			if (reset_beats_left_ > 0)
 			{
-				eff = NodeCommand{};   // 复位拍载荷全零化 (golden: 零化帧语义)
+				eff = NodeCommand{}; // 复位拍载荷全零化 (golden: 零化帧语义)
 			}
 			else if (stop_latched_)
 			{
-				eff = ns.safety_stop_command();   // 软停保持 (臂=锚定实测位零速; bus4=零占位)
+				eff = ns.safety_stop_command(); // 软停保持 (臂=锚定实测位零速; bus4=零占位)
 			}
 			else if (ns.state() == NeutralState::kFault)
 			{
@@ -520,15 +509,15 @@ void UdpMaster::pumpMain()
 			}
 			else if (ns.disable_requested())
 			{
-				eff = ns.disable_command();   // 驱动断能 (显式操作员; 与软停分治)
+				eff = ns.disable_command(); // 驱动断能 (显式操作员; 与软停分治)
 			}
 			else if (!cmd_live)
 			{
-				eff = idle_[i];   // 安全怠速 (命令流未开始/已被停止作废)
+				eff = idle_[i]; // 安全怠速 (命令流未开始/已被停止作废)
 			}
 			else if (!confirmed_[node_bus_[i]])
 			{
-				eff = idle_[i];   // 总线模式未确认: 不开放运动使能 (§12.1-5)
+				eff = idle_[i]; // 总线模式未确认: 不开放运动使能 (§12.1-5)
 			}
 			else if (expired || !fb_fresh)
 			{
@@ -539,33 +528,30 @@ void UdpMaster::pumpMain()
 			}
 			else if (ns.enable_requested())
 			{
-				eff = ns.enable_command();   // 锚定实测位 (使能不产生运动)
+				eff = ns.enable_command(); // 锚定实测位 (使能不产生运动)
 			}
 			else
 			{
 				// 运动授权 (R4 分置): 臂 = enable 位证据 (kEnabled);
 				// bus4 = 模式确认证据 (confirmed 已过 + kReady——无使能位不捏造)
-				const bool authorized = node_chassis_[i]
-					? ns.state() == NeutralState::kReady
-					: ns.state() == NeutralState::kEnabled;
-				const bool finite = std::isfinite(cmd_rx_[i].position) && std::isfinite(cmd_rx_[i].speed) &&
-					std::isfinite(cmd_rx_[i].kp) && std::isfinite(cmd_rx_[i].kd) && std::isfinite(cmd_rx_[i].tau);
-				const bool gains_ok = !spec.dynamic_gains ||
-					(spec.acceptsGains(cmd_rx_[i].kp, cmd_rx_[i].kd) &&
-					 cmd_rx_[i].kp <= 1023.5 && cmd_rx_[i].kd <= 51.15);
+				const bool authorized = node_chassis_[i] ? ns.state() == NeutralState::kReady : ns.state() == NeutralState::kEnabled;
+				const bool finite =
+					std::isfinite(cmd_rx_[i].position) && std::isfinite(cmd_rx_[i].speed) && std::isfinite(cmd_rx_[i].kp) && std::isfinite(cmd_rx_[i].kd) && std::isfinite(cmd_rx_[i].tau);
+				const bool gains_ok = !spec.dynamic_gains || (spec.acceptsGains(cmd_rx_[i].kp, cmd_rx_[i].kd) && cmd_rx_[i].kp <= 1023.5 && cmd_rx_[i].kd <= 51.15);
 				if (authorized && finite && gains_ok)
 				{
 					apply_dynamic = spec.dynamic_gains;
-					eff = cmd_rx_[i];   // 正常命令流
+					eff = cmd_rx_[i]; // 正常命令流
 				}
 				else
 				{
-					eff = eff_[i];   // 未授权/非有限值: 冻结
+					eff = eff_[i]; // 未授权/非有限值: 冻结
 					eff.speed = eff.tau = 0.0;
 				}
 			}
 			// Only authorized live frames may override the configured safe gains.
-			if (!apply_dynamic) {
+			if (!apply_dynamic)
+			{
 				eff.kp = spec.dynamic_gains ? spec.default_kp : layout_.slots[i].pcl_kp;
 				eff.kd = spec.dynamic_gains ? spec.default_kd : layout_.slots[i].pcl_kd;
 			}
@@ -577,15 +563,24 @@ void UdpMaster::pumpMain()
 		std::uint8_t words[4] = {0, 0, 0, 0};
 		for (std::size_t b = 0; b < 4; ++b)
 		{
-			words[b] = reset_frame ? unistackbot_protocol::kCtrlWordReset
-				: (pcl_done_[b] ? word_[b] : 0x00);
+			if (reset_frame)
+			{
+				words[b] = unistackbot_protocol::kCtrlWordReset;
+			}
+			else if (pcl_done_[b])
+			{
+				words[b] = word_[b];
+			}
+			else
+			{
+				words[b] = 0x00;
+			}
 		}
 		if (unistackbot_protocol::encodeBoardControlV2(eff_.data(), n_, layout_, words, tx_, sizeof(tx_)))
 		{
-			tx_[0] = static_cast<std::uint8_t>(now & 0xFF);   // ts 滚动章
+			tx_[0] = static_cast<std::uint8_t>(now & 0xFF); // ts 滚动章
 			timing_.tx(nowNs(), cmd_live ? last_cmd_seq_ : 0, cmd_publish_ns_);
-			sendto(sock_, tx_, sizeof(tx_), 0,
-				reinterpret_cast<const sockaddr *>(&board_addr_), sizeof(board_addr_));
+			sendto(sock_, tx_, sizeof(tx_), 0, reinterpret_cast<const sockaddr *>(&board_addr_), sizeof(board_addr_));
 		}
 		else
 		{
@@ -600,8 +595,7 @@ void UdpMaster::pumpMain()
 			{
 				tx_[0] = static_cast<std::uint8_t>(now & 0xFF);
 				timing_.tx(nowNs(), cmd_live ? last_cmd_seq_ : 0, cmd_publish_ns_);
-				sendto(sock_, tx_, sizeof(tx_), 0,
-					reinterpret_cast<const sockaddr *>(&board_addr_), sizeof(board_addr_));
+				sendto(sock_, tx_, sizeof(tx_), 0, reinterpret_cast<const sockaddr *>(&board_addr_), sizeof(board_addr_));
 			}
 		}
 
@@ -611,7 +605,7 @@ void UdpMaster::pumpMain()
 			--reset_beats_left_;
 			if (reset_beats_left_ == 0)
 			{
-				reset_done_beat_ = beat_;   // R5: 此 beat 之后的合格帧才可作为清故障证据
+				reset_done_beat_ = beat_; // R5: 此 beat 之后的合格帧才可作为清故障证据
 			}
 		}
 
@@ -622,12 +616,10 @@ void UdpMaster::pumpMain()
 			{
 				if (pcl_pending_[b])
 				{
-					if (unistackbot_protocol::encodePclConfigFrame(static_cast<std::uint8_t>(b),
-						pcl_params_[b], pcl_tx_, sizeof(pcl_tx_)))
+					if (unistackbot_protocol::encodePclConfigFrame(static_cast<std::uint8_t>(b), pcl_params_[b], pcl_tx_, sizeof(pcl_tx_)))
 					{
 						pcl_tx_[0] = static_cast<std::uint8_t>(now & 0xFF);
-						sendto(sock_, pcl_tx_, sizeof(pcl_tx_), 0,
-							reinterpret_cast<const sockaddr *>(&board_addr_), sizeof(board_addr_));
+						sendto(sock_, pcl_tx_, sizeof(pcl_tx_), 0, reinterpret_cast<const sockaddr *>(&board_addr_), sizeof(board_addr_));
 					}
 				}
 			}
@@ -635,17 +627,17 @@ void UdpMaster::pumpMain()
 	}
 }
 
-void UdpMaster::publish_cmd(const NodeCommand *cmds, std::size_t n)
+void UdpMaster::publish_cmd(const NodeCommand * cmds, std::size_t n)
 {
 	if (cmds == nullptr || n != n_)
 	{
-		return;   // 交换层尺寸契约 (调用方 bug 静默忽略)
+		return; // 交换层尺寸契约 (调用方 bug 静默忽略)
 	}
 	// §12.3: 普通命令不清除停止/故障锁存——恢复唯一出口 = fault_clear 复位事务 (R3)
 	cmd_ch_.publish(cmds, n);
 }
 
-bool UdpMaster::take_state(std::vector<NodeSnapshot> &out)
+bool UdpMaster::take_state(std::vector<NodeSnapshot> & out)
 {
 	if (out.size() < n_)
 	{
@@ -658,7 +650,7 @@ bool UdpMaster::take_state(std::vector<NodeSnapshot> &out)
 	}
 	if (seq == last_state_seq_)
 	{
-		return false;   // R2 契约: 同一快照重读 → false (true 只代表新发布)
+		return false; // R2 契约: 同一快照重读 → false (true 只代表新发布)
 	}
 	last_state_seq_ = seq;
 	return true;
@@ -714,9 +706,13 @@ UdpMaster::BoardDiag UdpMaster::diag() const
 
 bool UdpMaster::registerToMasterFactory()
 {
-	const bool registered = unistackbot_bus::registerMaster("udp",
-		[]() -> std::unique_ptr<MasterBase> { return std::make_unique<UdpMaster>(); });
+	const bool registered = unistackbot_bus::registerMaster(
+		"udp",
+		[]() -> std::unique_ptr<MasterBase>
+		{
+			return std::make_unique<UdpMaster>();
+		});
 	return unistackbot_bus::registerBusConfigurator("udp", &configureUdpBoard) && registered;
 }
 
-}  // namespace unistackbot_udp_board
+} // namespace unistackbot_udp_board
