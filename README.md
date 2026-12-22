@@ -1,14 +1,14 @@
 # unistackbot_hardware
 
-[UniStackBot](https://github.com/UniStackBot/UniStackBot) 以机器人模型和统一控制契约为基础，以纯 C++ 实时控制为核心。本仓负责独立硬件总线与设备协议。详见 [v0.0.1 变更记录](CHANGELOG.md)。
+[UniStackBot](https://github.com/UniStackBot/UniStackBot) 以机器人模型和统一控制契约为基础，以纯 C++ 实时控制为核心。本仓负责独立硬件总线与设备协议。详见 [发布记录](CHANGELOG.md)。
 
 **UniStackBot 生态的零 ROS 通用硬件驱动与总线主站仓库**：采用“**协议核心（Protocol） × 安全状态机（StateMachine） × 总线主站（Bus Master）**”三轴正交解耦设计，覆盖电机报文编解码、设备安全状态迁移与实时通信循环。
 
-[纯 CMake 独立构建](scripts/build_standalone.sh) 和 [安装后离线验证](scripts/test_offline.sh) 的命令见下方构建与验证章节。
+[纯 CMake 独立构建](scripts/build_standalone.sh) 和 [安装后离线验证](scripts/test_offline.sh) 的命令见下方构建与验证章节。独立调用见[最小 CAN 示例](examples/minimal_can_motor/main.cpp)和[编译说明](examples/README.md)。
 
 本仓库全部 6 个包保持 **100% 零 ROS 运行期源码依赖** 与 **0 编译告警**（`-Wall -Wextra -Wpedantic`）：
 - **既可脱离 ROS 独立调用与台架测试**（纯 C++17 硬件程序、板端固件对拍、离线协议与并发压测）；
-- **也可直接并入 [UniStackBot](https://github.com/UniStackBot/UniStackBot) 工作区**，由协议中立的 `RobotSystem` 通过 `BusConfigurator` 工厂自动装配进 `ros2_control`，支持 `position` / `velocity` / `effort` 多通道命令与非关节传感器（IMU / 六维力等）观测导出。
+- **也可直接并入 [UniStackBot](https://github.com/UniStackBot/UniStackBot) 工作区**，由协议中立的 `RobotSystem` 通过 `BusConfigurator` 工厂自动装配进 `ros2_control`，支持 `position` / `velocity` / `effort` / `stiffness` / `damping` 五通道命令与非关节传感器（IMU / 六维力等）观测导出。
 
 ```mermaid
 flowchart TB
@@ -132,7 +132,7 @@ unistackbot_hardware/
 
 | 仓库 | 定位 |
 |---|---|
-| [unistackbot_common](https://github.com/UniStackBot/unistackbot_common) | 零 ROS 实时基础组件与 ABI v5 控制算法契约 |
+| [unistackbot_common](https://github.com/UniStackBot/unistackbot_common) | 零 ROS 实时基础组件与 ABI v6 控制算法契约 |
 | [unistackbot_interfaces](https://github.com/UniStackBot/unistackbot_interfaces) | ROS 2 消息与服务定义 |
 | [unistackbot_hardware](https://github.com/UniStackBot/unistackbot_hardware)（本仓） | 零 ROS 硬件总线、电机协议与安全状态机 |
 | [unistackbot_robots](https://github.com/UniStackBot/unistackbot_robots) | 开源多形态机器人 URDF / MuJoCo 模型资产 |
