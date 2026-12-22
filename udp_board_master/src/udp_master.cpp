@@ -1,5 +1,5 @@
-#include "rt_tune/rt_tune.hpp"
 #include "ulog/ulog.hpp"
+#include "unistackbot_bus/bus_thread.hpp"
 #include "unistackbot_bus/master_factory.hpp"
 #include "unistackbot_protocol/board_protocol.hpp"
 #include "unistackbot_udp_board/board_assembly.hpp"
@@ -143,6 +143,21 @@ bool UdpMaster::start(const MasterConfig & cfg)
 		ULOG_ERROR("UdpMaster: GPIO dispatch is unsupported");
 		return false;
 	}
+	if (cfg.thread_priority < 0 || cfg.thread_priority > 99 || cfg.cpu_affinity < -1)
+	{
+		return false;
+	}
+	const auto * board = findUdpBoardConfig(cfg);
+	if (board == nullptr)
+	{
+		ULOG_ERROR("UdpMaster: missing UdpBoardConfig in MasterConfig::backend_config");
+		return false;
+	}
+	if (!std::isfinite(board->feedback_timeout_s) || board->feedback_timeout_s >= static_cast<double>(UINT64_MAX) / 1e9)
+	{
+		ULOG_ERROR("UdpMaster: invalid feedback timeout in UdpBoardConfig");
+		return false;
+	}
 	if (!timing_.configure(cfg, timingCapabilities()))
 	{
 		return false;
@@ -159,12 +174,12 @@ bool UdpMaster::start(const MasterConfig & cfg)
 		return false;
 	}
 	// V2: 布局必填且须过装配校验 (节点表序 = slots 序; 主站零机型知识)
-	if (cfg.board_layout.slots.size() != cfg.nodes.size())
+	if (board->layout.slots.size() != cfg.nodes.size())
 	{
 		return false;
 	}
 	std::string why;
-	if (!unistackbot_protocol::validateBoardLayout(cfg.board_layout, &why))
+	if (!unistackbot_protocol::validateBoardLayout(board->layout, &why))
 	{
 		(void)why;
 		return false;
@@ -172,7 +187,7 @@ bool UdpMaster::start(const MasterConfig & cfg)
 	// 模式字词表校验 (未知字 = 未知事务, start 拒)
 	for (std::size_t b = 0; b < 4; ++b)
 	{
-		switch (cfg.board_ctrl_word[b])
+		switch (board->ctrl_words[b])
 		{
 		case unistackbot_protocol::kCtrlWordQuery:
 		case unistackbot_protocol::kCtrlWordReset:
@@ -191,7 +206,7 @@ bool UdpMaster::start(const MasterConfig & cfg)
 	for (std::size_t i = 0; i < cfg.nodes.size(); ++i)
 	{
 		const auto & node_spec = cfg.nodes[i];
-		const auto & slot = cfg.board_layout.slots[i];
+		const auto & slot = board->layout.slots[i];
 		if (!node_spec.validGains() || !node_spec.acceptsGains(slot.pcl_kp, slot.pcl_kd) || (node_spec.dynamic_gains && (node_spec.default_kp > 1023.5 || node_spec.default_kd > 51.15)))
 		{
 			return false;
@@ -212,16 +227,16 @@ bool UdpMaster::start(const MasterConfig & cfg)
 		return false;
 	}
 	node_count_ = cfg.nodes.size();
-	layout_ = cfg.board_layout;
+	layout_ = board->layout;
 	nodes_ = cfg.nodes;
 	period_ = std::chrono::nanoseconds(static_cast<std::int64_t>(1e9 / cfg.rate_hz));
-	feedback_timeout_ns_ = cfg.board_feedback_timeout_s > 0.0 ? static_cast<std::uint64_t>(cfg.board_feedback_timeout_s * 1e9) : 500000000ull;
+	feedback_timeout_ns_ = board->feedback_timeout_s > 0.0 ? static_cast<std::uint64_t>(board->feedback_timeout_s * 1e9) : 500000000ull;
 	pump_prio_ = cfg.thread_priority;
 	pump_cpu_ = cfg.cpu_affinity;
 	// 每总线模式握手初值 + 在册槽统计 (R9: 确认 = 全部在册槽, 非任一)
 	for (std::size_t b = 0; b < 4; ++b)
 	{
-		word_[b] = cfg.board_ctrl_word[b];
+		word_[b] = board->ctrl_words[b];
 		pcl_wanted_[b] = false;
 		pcl_pending_[b] = false;
 		pcl_done_[b] = true;
@@ -232,8 +247,8 @@ bool UdpMaster::start(const MasterConfig & cfg)
 		{
 			for (std::size_t m = 0; m < unistackbot_protocol::kArmMotorsPerBus; ++m)
 			{
-				pcl_params_[b][m] = cfg.board_pcl[b][m];
-				pcl_wanted_[b] = pcl_wanted_[b] || cfg.board_pcl[b][m].enable;
+				pcl_params_[b][m] = board->pcl[b][m];
+				pcl_wanted_[b] = pcl_wanted_[b] || board->pcl[b][m].enable;
 			}
 		}
 	}
@@ -335,7 +350,7 @@ void UdpMaster::stop()
 
 void UdpMaster::pumpMain()
 {
-	unistackbot_common::rt_tune::apply(pump_cpu_, pump_prio_, 0, "udp_bus");
+	unistackbot_bus::applyBusThread(pump_cpu_, pump_prio_, "udp_bus");
 	timing_.reset(period_.count());
 	const auto period_ns = static_cast<std::uint64_t>(period_.count());
 	std::uint64_t next_ns = nowNs() + period_ns;

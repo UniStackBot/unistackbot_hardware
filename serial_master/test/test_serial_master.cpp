@@ -185,6 +185,7 @@ void testPtyFreshness()
 	}
 	SerialMaster master;
 	auto cfg = makeCfg();
+	cfg.protocol = cfg.statemachine = "local_serial";
 	cfg.endpoint = ptsname(fd);
 	cfg.nodes.resize(1);
 	{
@@ -336,6 +337,72 @@ private:
 	std::unique_ptr<FakeTransport> inner_;
 };
 
+// Flood the first slot until its next write, or until the test releases the producer on failure.
+class FloodTransport final : public unistackbot_serial::IoTransport
+{
+public:
+	std::atomic<bool> flooding{true};
+	std::atomic<unsigned int> completed_reads{0};
+
+	ssize_t read(std::uint8_t * buffer, std::size_t capacity) override
+	{
+		if (!flooding.load())
+		{
+			return 0;
+		}
+		std::memset(buffer, 0xA5, capacity);
+		++reads_in_slot_;
+		return static_cast<ssize_t>(capacity);
+	}
+	ssize_t write(const std::uint8_t *, std::size_t size) override
+	{
+		if (reads_in_slot_ > 0 && flooding.exchange(false))
+		{
+			completed_reads.store(reads_in_slot_);
+		}
+		return static_cast<ssize_t>(size);
+	}
+	[[nodiscard]] std::size_t bytesAvailable() const override
+	{
+		return flooding.load() ? 256 : 0;
+	}
+	void close() override
+	{
+	}
+
+private:
+	unsigned int reads_in_slot_ = 0;
+};
+
+void checkBoundedDrain()
+{
+	SerialMaster master;
+	auto source = std::make_unique<FloodTransport>();
+	auto * const transport = source.get();
+	master.attachTransport(std::move(source));
+	auto config = makeCfg();
+	config.nodes.resize(1);
+	config.rate_hz = 100;
+	const bool started = master.start(config);
+	check(started, "P37 starts with a continuously readable transport");
+	if (!started)
+	{
+		return;
+	}
+	for (int poll = 0; poll < 100 && transport->completed_reads.load() == 0; ++poll)
+	{
+		std::this_thread::sleep_for(std::chrono::milliseconds(2));
+	}
+	const auto reads = transport->completed_reads.load();
+	const auto health = master.busHealth();
+	transport->flooding.store(false); // Allows stop even if a regression removed the bound.
+	master.stop();
+	check(reads == 16 && !master.running(), "P37 a flooded slot reads exactly sixteen chunks and the pump stops normally");
+	check(
+		health.severity == BusFaultSeverity::kDegraded && health.category == BusErrorCategory::kOverrun && health.error_count > 0 && health.last_error_ns > 0,
+		"P37 flooded Serial slot is reported as a bus overrun");
+}
+
 } // namespace
 
 int main(int argc, char ** argv)
@@ -348,6 +415,22 @@ int main(int argc, char ** argv)
 
 	std::string transport_error;
 	check(!unistackbot_serial::TermiosTransport::open("/dev/null", 115200, transport_error) && !transport_error.empty(), "P0-1 non-tty open rejects with diagnostics");
+	check(
+		unistackbot_protocol::registerProtocolCore(
+			"local_serial",
+			[]() -> std::unique_ptr<unistackbot_protocol::ProtocolCore>
+			{
+				return unistackbot_protocol::createProtocolCore("unitree_im");
+			}),
+		"P37 registered serial codec");
+	check(
+		unistackbot_statemachine::registerNodeSafety(
+			"local_serial",
+			[]() -> std::unique_ptr<unistackbot_statemachine::NodeSafety>
+			{
+				return unistackbot_statemachine::createNodeSafety("unitree_im");
+			}),
+		"P37 registered serial safety");
 	testPtyFreshness();
 	if (argc == 2 && std::strcmp(argv[1], "--pty-only") == 0)
 	{
@@ -728,6 +811,8 @@ int main(int argc, char ** argv)
 		e8.nodes[0].id = 15;
 		check(!md->start(e8), "unitree id=15 (广播域) → 拒 (id 域自声明)");
 	}
+
+	checkBoundedDrain();
 
 	std::printf("%s: %d cases, %d failed\n", g_fail == 0 ? "PASS" : "FAIL", g_case, g_fail);
 	return g_fail == 0 ? 0 : 1;

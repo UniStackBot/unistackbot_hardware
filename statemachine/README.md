@@ -16,7 +16,7 @@
 | `NodeSafety` 父类 | 协议无关骨架：状态词汇、最近反馈缓存、**FAULT 粘性 + 清故障握手**（request → 协议清帧 → confirm）、使能/断使能意图请求、粗态守卫（canEnable/canClearFault） |
 | `UnitreeImSafety` 子类 | MIT 协议语义：反馈→粗态映射（故障>超时>模式）、使能命令锚定实测位 + **增益先验 kPriorKp/kPriorKd**（协议轴单一事实源）、断使能=停机帧+看门狗位 |
 | `Cia402Safety` 子类 | CiA402 (IEC 61800-7-200) 官方七态机：statusword 解码→**原生层一等遥测**（native_state/statusword）→粗态投影；**三步使能链**（0x06→0x07→0x0F，泵每时隙拿链上下一步，序列性住机器内）；断使能=Disable Voltage(0x00)；两层词汇的完整样板 |
-| 工厂 | `createNodeSafety(name)` + 静态注册表——加协议安全机 = 加一行；无默认纪律；key 与协议同一把（"unitree_im"/"cia402"），主站从 `MasterConfig.statemachine` 读 |
+| 工厂 | `createNodeSafety(name)` + `registerNodeSafety(name, maker)` 支持单线程启动期注册外部安全机；无默认项；key 与协议同一把（"unitree_im"/"cia402"），主站从 `MasterConfig.statemachine` 读 |
 
 ## 边界（不放什么）
 

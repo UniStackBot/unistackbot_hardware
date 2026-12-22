@@ -2,9 +2,11 @@
 #include "unistackbot_canfd/canfd_master.hpp"
 #include "unistackbot_protocol/protocol_factory.hpp"
 #include "unistackbot_serial/serial_master.hpp"
+#include "unistackbot_statemachine/node_safety_factory.hpp"
 #include "unistackbot_udp_board/board_assembly.hpp"
 #include "unistackbot_udp_board/udp_master.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <memory>
 #include <string>
@@ -47,36 +49,71 @@ private:
 	unistackbot_protocol::ProtocolKind kind_;
 };
 
-unsigned int kinds_inspected = 0;
+class TestSafety final : public unistackbot_statemachine::NodeSafety
+{
+public:
+	void update(const unistackbot_protocol::NodeFeedback & feedback) override
+	{
+		last_feedback_ = feedback;
+		state_ = unistackbot_statemachine::NeutralState::kReady;
+	}
+
+	[[nodiscard]] unistackbot_protocol::NodeCommand enableCommand() const override
+	{
+		return {};
+	}
+
+	[[nodiscard]] unistackbot_protocol::NodeCommand disableCommand() const override
+	{
+		return {};
+	}
+};
 
 } // namespace
-
-// Replace the protocol factory only in this test executable.
-namespace unistackbot_protocol
-{
-
-std::unique_ptr<ProtocolCore> createProtocolCore(const std::string & name)
-{
-	++kinds_inspected;
-	auto kind = ProtocolKind::kSensor;
-	if (name == "test_gpio")
-	{
-		kind = ProtocolKind::kGpio;
-	}
-	return std::make_unique<TestPeripheral>(kind);
-}
-
-std::vector<std::string> availableProtocolCores()
-{
-	return {"test_gpio", "test_sensor"};
-}
-
-} // namespace unistackbot_protocol
 
 int main()
 {
 	using namespace unistackbot_bus;
 	static_assert(static_cast<std::uint8_t>(unistackbot_protocol::ProtocolKind::kGpio) == 2);
+
+	using namespace unistackbot_protocol;
+	using namespace unistackbot_statemachine;
+	const auto gpio_maker = []() -> std::unique_ptr<ProtocolCore>
+	{
+		return std::make_unique<TestPeripheral>(ProtocolKind::kGpio);
+	};
+	const auto sensor_maker = []() -> std::unique_ptr<ProtocolCore>
+	{
+		return std::make_unique<TestPeripheral>(ProtocolKind::kSensor);
+	};
+	const auto safety_maker = []() -> std::unique_ptr<NodeSafety>
+	{
+		return std::make_unique<TestSafety>();
+	};
+	if (registerProtocolCore("", gpio_maker) || registerProtocolCore("invalid", nullptr) || registerProtocolCore("dm4310", gpio_maker) || registerNodeSafety("", safety_maker) ||
+		registerNodeSafety("invalid", nullptr) || registerNodeSafety("unitree_im", safety_maker))
+	{
+		return 8;
+	}
+	if (!registerProtocolCore("test_gpio", gpio_maker) || !registerProtocolCore("test_sensor", sensor_maker) || !registerNodeSafety("test_safety", safety_maker) ||
+		registerProtocolCore("test_gpio", sensor_maker) || registerNodeSafety("test_safety", safety_maker))
+	{
+		return 9;
+	}
+	const auto gpio_protocol = createProtocolCore("test_gpio");
+	const auto sensor_protocol = createProtocolCore("test_sensor");
+	const auto builtin_protocol = createProtocolCore("dm4310");
+	const auto safety = createNodeSafety("test_safety");
+	const auto builtin_safety = createNodeSafety("unitree_im");
+	const auto protocols = availableProtocolCores();
+	const auto machines = availableNodeSafetyMachines();
+	if (!gpio_protocol || gpio_protocol->kind() != ProtocolKind::kGpio || !sensor_protocol || sensor_protocol->kind() != ProtocolKind::kSensor || !builtin_protocol ||
+		builtin_protocol->kind() != ProtocolKind::kActuator || !dynamic_cast<TestSafety *>(safety.get()) || !builtin_safety || dynamic_cast<TestSafety *>(builtin_safety.get()) ||
+		std::find(protocols.begin(), protocols.end(), "test_gpio") == protocols.end() || std::find(machines.begin(), machines.end(), "test_safety") == machines.end())
+	{
+		return 10;
+	}
+	std::puts("PASS startup factory registration, listing, rejection and preservation of built-in keys");
 
 	RawBusSpec raw;
 	raw.gpios.push_back({"valve", {"open"}, {"ready"}, {{"id", "7"}}});
@@ -112,8 +149,7 @@ int main()
 	for (const char * kind : {"test_gpio", "test_sensor"})
 	{
 		config.protocol = kind;
-		const auto before = kinds_inspected;
-		if (can.start(config) || serial.start(config) || kinds_inspected != before + 2)
+		if (can.start(config) || serial.start(config))
 		{
 			return 4;
 		}

@@ -87,10 +87,12 @@ parts:
 	assert(params.at("max_velocity") == "1" && raw.joints[1].params.at("kp") == "12");
 	ResolvedBusTopology out;
 	assert(unistackbot_udp_board::configureUdpBoard(raw, out, error));
-	const auto & slots = out.config.board_layout.slots;
+	const auto * board = unistackbot_udp_board::findUdpBoardConfig(out.config);
+	assert(board);
+	const auto & slots = board->layout.slots;
 	assert(out.config.command_timeout_s == 0.125 && out.config.timing_mode == TimingMode::kDetached);
 	assert(slots.size() == 2 && slots[0].pcl_kp == 4 && slots[1].pcl_kd == 7 && slots[1].motor == 1);
-	assert(out.config.board_ctrl_word[0] == 4 && out.config.board_feedback_timeout_s == 0.2);
+	assert(board->ctrl_words[0] == 4 && board->feedback_timeout_s == 0.2 && out.config.feedback_timeout_s == 0.2);
 	std::cout << "UDP assembly and inheritance OK\n";
 	for (const auto patch :
 		{"buses: {board: {command_timeout_s: 0}}", "buses: {board: {timing_mode: magic}}", "adrc: 1", "buses: {board: {endpoint: bad}}", "buses: {board: {connection: {bind_ip: bad}}}",

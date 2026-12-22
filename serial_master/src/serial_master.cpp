@@ -1,7 +1,7 @@
-#include "rt_tune/rt_tune.hpp"
 #include "sp_latest/spsc_exchange_buffer.hpp"
 #include "ulog/ulog.hpp"
 #include "unistackbot_bus/bus_health.hpp"
+#include "unistackbot_bus/bus_thread.hpp"
 #include "unistackbot_bus/drive_stop.hpp"
 #include "unistackbot_bus/master_factory.hpp"
 #include "unistackbot_protocol/protocol_factory.hpp"
@@ -33,6 +33,7 @@ using unistackbot_statemachine::NeutralState;
 using unistackbot_statemachine::NodeSafety;
 
 constexpr std::int64_t kNsPerSec = 1'000'000'000LL;
+constexpr std::size_t kMaxRxChunksPerSlot = 16;
 constexpr std::size_t kRxBurst = 8; // 单次排干帧数界 (实现常量, 非部署调优)
 
 std::int64_t clockNowNs()
@@ -370,7 +371,7 @@ bool SerialMaster::start(const MasterConfig & config)
 
 void SerialMaster::busLoopMain()
 {
-	unistackbot_common::rt_tune::apply(impl_->config.cpu_affinity, impl_->config.thread_priority, 0, "serial_bus");
+	unistackbot_bus::applyBusThread(impl_->config.cpu_affinity, impl_->config.thread_priority, "serial_bus");
 
 	const std::int64_t period_ns = static_cast<std::int64_t>(kNsPerSec / impl_->config.rate_hz);
 	timing_.reset(period_ns);
@@ -625,7 +626,7 @@ void SerialMaster::recordTransportError(int error)
 
 void SerialMaster::drainAndDecode()
 {
-	while (true)
+	for (std::size_t chunk = 0; chunk < kMaxRxChunksPerSlot; ++chunk)
 	{
 		const ssize_t received_bytes = impl_->io->read(impl_->working_buffers.rx_chunk, sizeof(impl_->working_buffers.rx_chunk));
 		if (received_bytes <= 0)
@@ -634,7 +635,7 @@ void SerialMaster::drainAndDecode()
 			{
 				recordTransportError(errno);
 			}
-			break;
+			return;
 		}
 		bool discarded_bytes = false;
 		const std::size_t produced =
@@ -649,9 +650,10 @@ void SerialMaster::drainAndDecode()
 		}
 		if (static_cast<std::size_t>(received_bytes) < sizeof(impl_->working_buffers.rx_chunk))
 		{
-			break;
+			return;
 		}
 	}
+	impl_->health.recordError(BusFaultSeverity::kDegraded, BusErrorCategory::kOverrun, 0, clockNowNs());
 }
 
 void SerialMaster::classifyFrame(const ExtractedFrame & frame)

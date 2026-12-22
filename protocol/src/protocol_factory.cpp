@@ -11,11 +11,10 @@ namespace
 
 using Maker = std::unique_ptr<ProtocolCore> (*)();
 
-// 静态注册表 —— 函数局部 static 规避初始化顺序问题。
-// **加新协议 = 此处加一行** (对应 include + 一行注册; 详见 protocol_factory.hpp)。
-const std::map<std::string, Maker> & registry()
+// Built-in makers plus application registrations. Register only during single-threaded assembly.
+std::map<std::string, Maker> & registry()
 {
-	static const std::map<std::string, Maker> reg = {
+	static std::map<std::string, Maker> reg = {
 		{"unitree_im",
 		[]() -> std::unique_ptr<ProtocolCore>
 		{
@@ -38,6 +37,15 @@ const std::map<std::string, Maker> & registry()
 }
 
 } // namespace
+
+bool registerProtocolCore(const std::string & name, Maker maker)
+{
+	if (name.empty() || maker == nullptr)
+	{
+		return false;
+	}
+	return registry().emplace(name, maker).second;
+}
 
 std::unique_ptr<ProtocolCore> createProtocolCore(const std::string & name)
 {

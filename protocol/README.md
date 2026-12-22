@@ -12,7 +12,7 @@
 | `ProtocolCore` 父类 | 最小 3 方法：frameSpec / encode / decode；错误人话化/慢通道编解码为延后项（见架构 §2.3 加法地图）；特殊命令已落首项：`NodeMode::kClear` 清故障 |
 | 契约类型 | `NodeCommand`（中立 MIT 五元组+看门狗位+`cmd_raw`[CiA402=controlword, unitree 忽略]）/ `NodeFeedback`（通用物理量+遥测+raw 错误码+`state_raw`[CiA402=statusword, unitree 恒 0]）/ `FrameSpec` / `NodeMode`（kIdle/kRun/kStop/kClear…）——协议词汇零出包 |
 | `unitree_im` 子类 | 宇树 IM 系（6010/6014/5010 通用）：宇树字序 CRC32 变体、定点五系数、钳位、非有限输入一票拒绝；ratio 参数化（机器配置注入，不进代码）；**增益先验 `kPriorKp=60.0`/`kPriorKd=0.5`**（2026-10-10 采纳厂商 r1-7a_sdk 例程值, 常量住本包供机型 yaml/状态机显式引用, 内芯不自动填充; kp/kd 负刚度钳 0, 上界=定点 int 界按实际 ratio 推导, 不设厂商 410.7 那种常数钳）；**`kClear` 清故障帧**（mode 6 + tor_raw=-256 魔数内芯强制, 调用方 tau 不参与） |
-| 工厂 | `createProtocolCore(name)` + 静态注册表——**加协议 = 注册表加一行**；未知名字 nullptr + `availableProtocolCores()`（无默认纪律） |
+| 工厂 | `createProtocolCore(name)` + 启动时通过 `registerProtocolCore(name, maker)` 注册外部协议；未知名字返回 nullptr，`availableProtocolCores()` 可列出已有键 |
 
 ## 边界（不放什么）
 
@@ -41,7 +41,7 @@ include/unistackbot_protocol/
   protocol_factory.hpp 工厂
 src/
   unitree_im_core.cpp  实现 (宇树字序 CRC32/定点五系数/钳位)
-  protocol_factory.cpp 静态注册表
+  protocol_factory.cpp 内置协议与启动期扩展注册
 ```
 
 ## 测试

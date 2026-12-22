@@ -300,6 +300,11 @@ struct PhysNode
 }
 } // namespace
 
+const UdpBoardConfig * findUdpBoardConfig(const unistackbot_bus::MasterConfig & config) noexcept
+{
+	return dynamic_cast<const UdpBoardConfig *>(config.backend_config.get());
+}
+
 bool configureUdpBoard(const unistackbot_bus::RawBusSpec & raw, unistackbot_bus::ResolvedBusTopology & out, std::string & error)
 {
 	using namespace unistackbot_bus;
@@ -321,8 +326,10 @@ bool configureUdpBoard(const unistackbot_bus::RawBusSpec & raw, unistackbot_bus:
 	{
 		return false;
 	}
-	std::copy_n(board.ctrl_words, 4, cfg.board_ctrl_word);
-	cfg.board_feedback_timeout_s = board.feedback_timeout_s;
+	auto board_config = std::make_shared<UdpBoardConfig>();
+	std::copy_n(board.ctrl_words, 4, board_config->ctrl_words);
+	board_config->feedback_timeout_s = board.feedback_timeout_s;
+	cfg.feedback_timeout_s = board_config->feedback_timeout_s;
 
 	std::vector<PhysNode> inventory;
 	const auto file = raw.bus_params.find("board_layout_file");
@@ -370,11 +377,11 @@ bool configureUdpBoard(const unistackbot_bus::RawBusSpec & raw, unistackbot_bus:
 		node.default_kp = slot.pcl_kp;
 		node.default_kd = slot.pcl_kd;
 		cfg.nodes.push_back(std::move(node));
-		cfg.board_layout.slots.push_back(slot);
+		board_config->layout.slots.push_back(slot);
 		result.physical_names.push_back(physical.name);
 		result.disabled_policy.push_back(slot.kind == unistackbot_protocol::SlotKind::kArmHead ? DisabledHoldPolicy::kHoldPosition : DisabledHoldPolicy::kStop);
 	}
-	if (!unistackbot_protocol::validateBoardLayout(cfg.board_layout, &error))
+	if (!unistackbot_protocol::validateBoardLayout(board_config->layout, &error))
 	{
 		return false;
 	}
@@ -387,7 +394,7 @@ bool configureUdpBoard(const unistackbot_bus::RawBusSpec & raw, unistackbot_bus:
 			return false;
 		}
 		const auto physical_index = it->second;
-		if (!slotParamsMatch(joint.params, cfg.board_layout.slots[physical_index], error) || !parseNodeGains(joint, cfg.nodes[physical_index], error) ||
+		if (!slotParamsMatch(joint.params, board_config->layout.slots[physical_index], error) || !parseNodeGains(joint, cfg.nodes[physical_index], error) ||
 			!parseDisabledPolicy(joint, result.disabled_policy[physical_index], error))
 		{
 			return false;
@@ -396,6 +403,7 @@ bool configureUdpBoard(const unistackbot_bus::RawBusSpec & raw, unistackbot_bus:
 		result.logical_to_physical.push_back(physical_index);
 		indices.erase(it);
 	}
+	cfg.backend_config = std::move(board_config);
 	out = std::move(result);
 	return true;
 }

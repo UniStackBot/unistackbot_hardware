@@ -1,7 +1,7 @@
-#include "rt_tune/rt_tune.hpp"
 #include "sp_latest/spsc_exchange_buffer.hpp"
 #include "ulog/ulog.hpp"
 #include "unistackbot_bus/bus_health.hpp"
+#include "unistackbot_bus/bus_thread.hpp"
 #include "unistackbot_bus/drive_stop.hpp"
 #include "unistackbot_bus/master_factory.hpp"
 #include "unistackbot_canfd/canfd_master.hpp"
@@ -468,7 +468,7 @@ tx 帧头——任一撞车 = 静默互吃帧/命令错送, 装配期拒绝。
 
 void CanFdMaster::busLoopMain()
 {
-	unistackbot_common::rt_tune::apply(impl_->config.cpu_affinity, impl_->config.thread_priority, 0, "canfd_bus");
+	unistackbot_bus::applyBusThread(impl_->config.cpu_affinity, impl_->config.thread_priority, "canfd_bus");
 
 	const std::size_t n = impl_->config.nodes.size();
 	const std::int64_t period_ns = static_cast<std::int64_t>(kNsPerSec / impl_->config.rate_hz);

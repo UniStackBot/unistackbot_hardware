@@ -17,6 +17,8 @@
 #include "fake_motor.hpp"
 #include "unistackbot_bus/master_base.hpp"
 #include "unistackbot_canfd/canfd_master.hpp"
+#include "unistackbot_protocol/protocol_factory.hpp"
+#include "unistackbot_statemachine/node_safety_factory.hpp"
 
 #include <chrono>
 #include <cstdio>
@@ -156,6 +158,22 @@ int main(int argc, char ** argv)
 		check(!master.start(config), "P34 reject cross-family CAN protocol/state machine");
 	}
 
+	check(
+		unistackbot_protocol::registerProtocolCore(
+			"local_can",
+			[]() -> std::unique_ptr<unistackbot_protocol::ProtocolCore>
+			{
+				return unistackbot_protocol::createProtocolCore("dm4310");
+			}),
+		"P37 registered CAN codec");
+	check(
+		unistackbot_statemachine::registerNodeSafety(
+			"local_can",
+			[]() -> std::unique_ptr<unistackbot_statemachine::NodeSafety>
+			{
+				return unistackbot_statemachine::createNodeSafety("dm4310");
+			}),
+		"P37 registered CAN safety");
 	// ---- [活性] 主站 + FakeMotor 对打 ----
 	CanFdMaster m;
 	MasterConfig cfg = makeCfg(master_if);
@@ -170,6 +188,7 @@ int main(int argc, char ** argv)
 		}
 	}
 	auto & node = cfg.nodes[0];
+	node.protocol = node.statemachine = "local_can";
 	node.dynamic_gains = true;
 	node.default_kp = 10;
 	node.default_kd = 3;

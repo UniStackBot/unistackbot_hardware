@@ -173,4 +173,6 @@ for (const auto & entry : doc.buses) {
 
 切换驱动时注册相应工厂和装配器，UDP 使用 configureUdpBoard。实际应用须在异常和退出时停止已启动主站。加载器只构造 RawBusSpec，不启动总线。独立应用需自行执行运动权限、禁动保持和命令限幅，保留装配产生的映射及 disabled_policy。URDF 对账与 ROS 命令门控由主框架完成。
 
+应用可在主站装配前调用 `registerProtocolCore()` 和 `registerNodeSafety()` 扩展协议及状态机。注册集中在单线程启动阶段，内置键与已注册键保持原有绑定。自定义总线装配器可把只读后端数据放入 `MasterConfig::backend_config`，并通过 `feedback_timeout_s` 向上层提供通用反馈超时窗口。直接构造 UDP 配置的 C++ 调用方使用 `UdpBoardConfig`。正常配置加载仍由 `configureUdpBoard()` 生成该对象，hardware/2 文件无需迁移。
+
 加载器读取 hardware/2，支持同版本相对路径继承。`package://` 引用按 COLCON_PREFIX_PATH、CMAKE_PREFIX_PATH 和 AMENT_PREFIX_PATH 查找安装目录。独立安装时把安装根加入 CMAKE_PREFIX_PATH。详见[配置手册](https://github.com/UniStackBot/UniStackBot/blob/unistackbot_22.04/docs/guides/controller_config_guide.md)和[离线测试](bus/test/test_hardware_config.cpp)。

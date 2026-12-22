@@ -189,18 +189,16 @@ struct Injector
 	}
 };
 
-static unistackbot_bus::MasterConfig baseCfg()
+static unistackbot_bus::MasterConfig baseCfg(std::shared_ptr<unistackbot_udp_board::UdpBoardConfig> board = std::make_shared<unistackbot_udp_board::UdpBoardConfig>())
 {
 	unistackbot_bus::MasterConfig cfg;
 	cfg.endpoint = "127.0.0.1:23186:23190";
 	cfg.rate_hz = 200.0;
 	cfg.protocol = "udp_board";
 	cfg.statemachine = "udp_board";
-	cfg.board_feedback_timeout_s = 0.15;
-	cfg.board_ctrl_word[0] = kCtrlWordPcl;
-	cfg.board_ctrl_word[1] = 0x00;
-	cfg.board_ctrl_word[2] = 0x00;
-	cfg.board_ctrl_word[3] = 0x00; // bus4 模式待现场 → 永不确认 (主实例)
+	board->feedback_timeout_s = 0.15;
+	board->ctrl_words[0] = kCtrlWordPcl;
+	cfg.feedback_timeout_s = board->feedback_timeout_s;
 	unistackbot_bus::NodeSpec a;
 	unistackbot_bus::NodeSpec c;
 	a.id = 0;
@@ -212,12 +210,38 @@ static unistackbot_bus::MasterConfig baseCfg()
 	lay.slots.resize(2);
 	lay.slots[0] = {SlotKind::kArmHead, 1.0, 1.0, 60.0, 3.0, 0, 0};
 	lay.slots[1] = {SlotKind::kLift, 1.0, 1.0, 0.0, 0.0, 3, 8};
-	cfg.board_layout = lay;
+	board->layout = std::move(lay);
+	cfg.backend_config = std::move(board);
 	return cfg;
 }
 
-int main()
+static void checkStartConfig()
 {
+	UdpMaster master;
+	const auto base = baseCfg();
+	auto config = base;
+	config.backend_config.reset();
+	check(!master.start(config), "P37 UDP rejects missing backend configuration");
+	config.backend_config = std::make_shared<unistackbot_bus::MasterBackendConfig>();
+	check(!master.start(config), "P37 UDP rejects a different backend configuration type");
+	for (const int priority : {-1, 100})
+	{
+		config = base;
+		config.thread_priority = priority;
+		check(!master.start(config), "P37 UDP rejects invalid thread priority");
+	}
+	config = base;
+	config.cpu_affinity = -2;
+	check(!master.start(config), "P37 UDP rejects invalid CPU affinity");
+}
+
+int main(int argc, char ** argv)
+{
+	checkStartConfig();
+	if (argc == 2 && std::strcmp(argv[1], "--config-only") == 0)
+	{
+		return fails ? 1 : 0;
+	}
 	Responder resp;
 	std::thread rt(
 		[&]
@@ -483,9 +507,10 @@ int main()
 			{
 				r2.loop(23286);
 			});
-		auto cfg = baseCfg();
+		auto board = std::make_shared<unistackbot_udp_board::UdpBoardConfig>();
+		auto cfg = baseCfg(board);
 		cfg.endpoint = "127.0.0.1:23286:23290";
-		cfg.board_ctrl_word[3] = kCtrlWordPcl; // bus4 已配置 (候选字)
+		board->ctrl_words[3] = kCtrlWordPcl; // bus4 已配置 (候选字)
 		UdpMaster m2;
 		check(m2.start(cfg), "bus4 配置字实例 start");
 		NodeCommand cmds[2];
@@ -629,11 +654,12 @@ int main()
 	}
 	{
 		UdpMaster addressed;
-		auto config = baseCfg();
+		auto board = std::make_shared<unistackbot_udp_board::UdpBoardConfig>();
+		auto config = baseCfg(board);
 		config.nodes[0].id = 10;
 		config.nodes[1].id = 20;
 		config.nodes[1].statemachine = "udp_board";
-		config.board_layout.slots[1] = {SlotKind::kArmHead, 1., 1., 60., 3., 0, 1};
+		board->layout.slots[1] = {SlotKind::kArmHead, 1., 1., 60., 3., 0, 1};
 		check(addressed.start(config), "P0-4 UDP start with sparse IDs");
 		msleep(180);
 		NodeCommand commands[2]{};

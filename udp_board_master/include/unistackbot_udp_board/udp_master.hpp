@@ -37,6 +37,7 @@
 #include "unistackbot_bus/bus_timing.hpp"
 #include "unistackbot_bus/drive_stop.hpp"
 #include "unistackbot_bus/master_base.hpp"
+#include "unistackbot_protocol/board_protocol.hpp"
 #include "unistackbot_statemachine/board_safety.hpp"
 #include "unistackbot_statemachine/node_safety_factory.hpp"
 

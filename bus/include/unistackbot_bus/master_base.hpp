@@ -1,7 +1,6 @@
 #ifndef UNISTACKBOT_BUS__MASTER_BASE_HPP_
 #define UNISTACKBOT_BUS__MASTER_BASE_HPP_
 
-#include "unistackbot_protocol/board_protocol.hpp"
 #include "unistackbot_protocol/protocol_core.hpp"
 #include "unistackbot_statemachine/neutral_state.hpp"
 
@@ -184,6 +183,12 @@ struct MasterTimingCapabilities
 	}
 };
 
+// Backend-owned configuration, prepared at startup and shared read-only.
+struct MasterBackendConfig
+{
+	virtual ~MasterBackendConfig() = default;
+};
+
 struct MasterConfig
 {
 	// ── 段级拓扑 (endpoint/rate 必填; 两名为节点级缺省回退的简写) ──
@@ -201,18 +206,8 @@ struct MasterConfig
 	int cpu_affinity = 2;            // 泵线程绑核 (总线核; -1=不绑)
 	std::uint64_t stale_cycles = 50; // 无反馈判 Unknown 的拍数 (~100ms@500Hz)
 
-	// ── 聚合板总线 (udp_board V2, 2026-11-04) 扩展; 其他总线实现忽略 ──
-	// 每总线运行模式字 (0x00=未配置 → 该总线永不开放运动——确认握手住主站, 执行单 §11.3
-	// 按通道各定; 双臂 PCL 与 bus4 不同字)。槽位表 = 节点↔物理槽映射 (装配层由机型配置建,
-	// 须过 validateBoardLayout; udp_board start 期强制校验, 空=拒)。
-	std::uint8_t board_ctrl_word[4] = {0, 0, 0, 0};
-	unistackbot_protocol::BoardLayout board_layout;
-	// PCL 补充字 (0x72) 参数 [3 臂总线]×[8 电机]; 全空 = 跳过 0x72 阶段直接模式字确认
-	// (本地 FakeBoard 同款; 实机 HAL yaml 参数到场再填——HAL 流程 0x72 先于模式字, 待实机)
-	unistackbot_protocol::PclParam board_pcl[unistackbot_protocol::kArmBusCount][unistackbot_protocol::kArmMotorsPerBus] = {};
-	// 反馈新鲜度上限 (秒): 合格新反馈推进 last_rx; 超时撤销反馈有效性 (快照 kUnknown) +
-	// 冻结运动 (保持最后命令不发新目标)。默认 0.5s = mos 底盘超时证据 (S0B §8)
-	double board_feedback_timeout_s = 0.5;
+	double feedback_timeout_s = 0.0; // 0: derive the freshness window from stale_cycles and rate_hz
+	std::shared_ptr<const MasterBackendConfig> backend_config;
 	std::unordered_map<std::string, std::string> bus_params;
 	std::vector<RawSensorSpec> sensors;
 	std::vector<RawGpioSpec> gpios;

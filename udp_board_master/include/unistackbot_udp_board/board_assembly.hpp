@@ -11,6 +11,16 @@ namespace unistackbot_udp_board
 {
 [[nodiscard]] bool configureUdpBoard(const unistackbot_bus::RawBusSpec & raw, unistackbot_bus::ResolvedBusTopology & out, std::string & error);
 
+struct UdpBoardConfig final : public unistackbot_bus::MasterBackendConfig
+{
+	std::uint8_t ctrl_words[4] = {0, 0, 0, 0};
+	unistackbot_protocol::BoardLayout layout;
+	unistackbot_protocol::PclParam pcl[unistackbot_protocol::kArmBusCount][unistackbot_protocol::kArmMotorsPerBus] = {};
+	double feedback_timeout_s = 0.5;
+};
+
+[[nodiscard]] const UdpBoardConfig * findUdpBoardConfig(const unistackbot_bus::MasterConfig & config) noexcept;
+
 struct JointSlot
 {
 	unistackbot_protocol::SlotConv slot;
