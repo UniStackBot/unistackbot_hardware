@@ -13,9 +13,9 @@
 //   决策层 (粗态投影, 对上承诺): 七态 → NeutralState 五值 (见 project)。
 //
 // 使能 = 三步链 (controlword 0x06→0x07→0x0F, 每步等 statusword 确认): 泵每时隙
-// 调 enable_command() 拿链上下一步, 机器内部记链进度, 设备确认到位即自行推进
+// 调 enableCommand() 拿链上下一步, 机器内部记链进度, 设备确认到位即自行推进
 // —— 序列性住在机器内部, 不泄漏到接口 (泵代码零改动)。请求生命周期机器自持:
-// 链走完 (OE 确认) 自清 enable_req_, 到 SOS 自清 disable_req_。
+// 链走完 (OE 确认) 自清 enable_requested_, 到 SOS 自清 disable_requested_。
 //
 // 清故障: request → 泵发 kClear (cia402 codec 将映射 controlword 0x80 上升沿)
 // → 设备离开 Fault (statusword 变化) → 投影自动回 kReady (设备是权威, 本子类
@@ -46,10 +46,10 @@ public:
 	void update(const unistackbot_protocol::NodeFeedback & fb) override;
 
 	// 三步使能链: 每次调用返回链上下一步 controlword (cmd_raw), 到 OE 后返回保持帧
-	[[nodiscard]] unistackbot_protocol::NodeCommand enable_command() const override;
+	[[nodiscard]] unistackbot_protocol::NodeCommand enableCommand() const override;
 
 	// 安全怠速: Disable Voltage (0x00) → SOS (人可碰)
-	[[nodiscard]] unistackbot_protocol::NodeCommand disable_command() const override;
+	[[nodiscard]] unistackbot_protocol::NodeCommand disableCommand() const override;
 
 	// ── 细分格查询 (原生态一等遥测) ──
 	[[nodiscard]] Cia402State native_state() const

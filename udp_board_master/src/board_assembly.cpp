@@ -2,99 +2,155 @@
 #include "unistackbot_udp_board/board_assembly.hpp"
 
 #include <algorithm>
-#include <cstdlib>
+#include <charconv>
+#include <cmath>
 #include <map>
+#include <string_view>
+#include <type_traits>
 
 #include <yaml-cpp/yaml.h>
 namespace unistackbot_udp_board
 {
-JointSlot parseJointSlot(const std::unordered_map<std::string, std::string> & params)
+namespace
 {
-	JointSlot js;
-	js.slot.kind = unistackbot_protocol::SlotKind::kUnused;
-	js.statemachine = "udp_board";
-	auto kind = params.find("slot_kind");
-	if (kind == params.end())
+
+template <typename T> [[nodiscard]] bool parseNumber(std::string_view text, T & result)
+{
+	const auto value = std::from_chars(text.data(), text.data() + text.size(), result);
+	if (value.ec != std::errc{} || value.ptr != text.data() + text.size())
 	{
-		return js;
+		return false;
 	}
-	if (kind->second == "arm_head")
+	if constexpr (std::is_floating_point_v<T>)
 	{
-		js.slot.kind = unistackbot_protocol::SlotKind::kArmHead;
+		return std::isfinite(result);
 	}
-	else if (kind->second == "wheel_drive")
-	{
-		js.slot.kind = unistackbot_protocol::SlotKind::kWheelDrive;
-	}
-	else if (kind->second == "steer")
-	{
-		js.slot.kind = unistackbot_protocol::SlotKind::kSteer;
-	}
-	else if (kind->second == "lift")
-	{
-		js.slot.kind = unistackbot_protocol::SlotKind::kLift;
-	}
-	else
-	{
-		return js;
-	}
-	js.statemachine = (js.slot.kind == unistackbot_protocol::SlotKind::kWheelDrive || js.slot.kind == unistackbot_protocol::SlotKind::kSteer || js.slot.kind == unistackbot_protocol::SlotKind::kLift)
-		? "udp_board_chassis"
-		: "udp_board";
-	auto get = [&](const char * k, const char * d)
-	{
-		auto it = params.find(k);
-		return it != params.end() ? it->second.c_str() : d;
-	};
-	js.slot.bus = static_cast<std::uint8_t>(std::atoi(get("slot_bus", "0")));
-	js.slot.motor = static_cast<std::uint8_t>(std::atoi(get("slot_motor", "0")));
-	js.slot.direction = std::atof(get("slot_direction", "1"));
-	js.slot.rx_extra_sign = std::atof(get("slot_rx_extra_sign", "1"));
-	js.slot.pcl_kp = std::atof(get("slot_pcl_kp", "0"));
-	js.slot.pcl_kd = std::atof(get("slot_pcl_kd", "0"));
-	js.motion = params.count("motion") != 0 && params.at("motion") == "true";
-	return js;
+	return true;
 }
-BoardAssembly parseBoardParams(const std::unordered_map<std::string, std::string> & params)
+
+[[nodiscard]] bool parseWord(std::string_view text, std::uint8_t & word)
 {
-	BoardAssembly ba;
-	auto it = params.find("board_ctrl_words");
-	if (it != params.end())
+	const auto first = text.find_first_not_of(" \t");
+	if (first == std::string_view::npos)
 	{
-		const std::string & ws = it->second;
-		std::size_t b = 0;
-		std::size_t start = 0;
-		while (b < 4 && start <= ws.size())
+		return false;
+	}
+	const auto last = text.find_last_not_of(" \t");
+	text = text.substr(first, last - first + 1);
+	int base = 10;
+	if (text.substr(0, 2) == "0x" || text.substr(0, 2) == "0X")
+	{
+		text.remove_prefix(2);
+		base = 16;
+	}
+	unsigned value{};
+	const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value, base);
+	if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() || value > UINT8_MAX)
+	{
+		return false;
+	}
+	word = static_cast<std::uint8_t>(value);
+	return true;
+}
+} // namespace
+
+bool parseJointSlot(const std::unordered_map<std::string, std::string> & params, JointSlot & joint_slot, std::string & error)
+{
+	using unistackbot_protocol::SlotKind;
+	JointSlot parsed;
+	parsed.slot.kind = SlotKind::kUnused;
+	parsed.statemachine = "udp_board";
+	const auto kind = params.find("slot_kind");
+	if (kind != params.end())
+	{
+		if (kind->second == "arm_head")
 		{
-			auto comma = ws.find(',', start);
-			ba.ctrl_words[b] = static_cast<std::uint8_t>(std::strtoul(ws.substr(start, comma == std::string::npos ? std::string::npos : comma - start).c_str(), nullptr, 0));
-			++b;
-			if (comma == std::string::npos)
-			{
-				break;
-			}
-			start = comma + 1;
+			parsed.slot.kind = SlotKind::kArmHead;
+		}
+		else if (kind->second == "wheel_drive")
+		{
+			parsed.slot.kind = SlotKind::kWheelDrive;
+		}
+		else if (kind->second == "steer")
+		{
+			parsed.slot.kind = SlotKind::kSteer;
+		}
+		else if (kind->second == "lift")
+		{
+			parsed.slot.kind = SlotKind::kLift;
+		}
+		else
+		{
+			error = "invalid slot_kind: " + kind->second;
+			return false;
 		}
 	}
-	it = params.find("board_feedback_timeout_s");
-	if (it != params.end())
+	if (parsed.slot.kind != SlotKind::kArmHead && parsed.slot.kind != SlotKind::kUnused)
 	{
-		ba.feedback_timeout_s = std::atof(it->second.c_str());
+		parsed.statemachine = "udp_board_chassis";
 	}
-	return ba;
+	const auto read = [&](const char * key, auto & result)
+	{
+		const auto entry = params.find(key);
+		if (entry != params.end() && !parseNumber(entry->second, result))
+		{
+			error = std::string("invalid ") + key + ": " + entry->second;
+			return false;
+		}
+		return true;
+	};
+	if (!read("slot_bus", parsed.slot.bus) || !read("slot_motor", parsed.slot.motor) || !read("slot_direction", parsed.slot.direction) || !read("slot_rx_extra_sign", parsed.slot.rx_extra_sign) ||
+		!read("slot_pcl_kp", parsed.slot.pcl_kp) || !read("slot_pcl_kd", parsed.slot.pcl_kd))
+	{
+		return false;
+	}
+	parsed.motion = params.count("motion") != 0 && params.at("motion") == "true";
+	joint_slot = std::move(parsed);
+	return true;
+}
+
+bool parseBoardParams(const std::unordered_map<std::string, std::string> & params, BoardAssembly & board_assembly, std::string & error)
+{
+	BoardAssembly parsed;
+	const auto words = params.find("board_ctrl_words");
+	if (words != params.end())
+	{
+		std::string_view words_text = words->second;
+		for (std::size_t bus_index = 0; bus_index < std::size(parsed.ctrl_words); ++bus_index)
+		{
+			const auto comma = words_text.find(',');
+			if (!parseWord(words_text.substr(0, comma), parsed.ctrl_words[bus_index]) || ((bus_index + 1 == std::size(parsed.ctrl_words)) != (comma == std::string_view::npos)))
+			{
+				error = "invalid board_ctrl_words: expected four decimal or hexadecimal bytes";
+				return false;
+			}
+			if (comma != std::string_view::npos)
+			{
+				words_text.remove_prefix(comma + 1);
+			}
+		}
+	}
+	const auto timeout = params.find("board_feedback_timeout_s");
+	if (timeout != params.end() && (!parseNumber(timeout->second, parsed.feedback_timeout_s) || parsed.feedback_timeout_s <= 0 || parsed.feedback_timeout_s >= static_cast<double>(UINT64_MAX) / 1e9))
+	{
+		error = "invalid board_feedback_timeout_s: " + timeout->second;
+		return false;
+	}
+	board_assembly = std::move(parsed);
+	return true;
 }
 
 bool assembleBoard(const std::vector<JointSlot> & joints, unistackbot_protocol::BoardLayout & layout, std::string & error)
 {
 	layout.slots.clear();
-	for (const auto & js : joints)
+	for (const auto & joint_slot : joints)
 	{
-		layout.slots.push_back(js.slot);
+		layout.slots.push_back(joint_slot.slot);
 	}
-	std::string why;
-	if (!unistackbot_protocol::validateBoardLayout(layout, &why))
+	std::string detail;
+	if (!unistackbot_protocol::validateBoardLayout(layout, &detail))
 	{
-		error = why;
+		error = detail;
 		return false;
 	}
 	return true;
@@ -129,54 +185,52 @@ struct PhysNode
 		return false;
 	}
 	std::map<std::string, bool> seen;
-	for (const auto & j : doc["joints"])
+	for (const auto & joint_entry : doc["joints"])
 	{
-		PhysNode n;
-		if (!j["name"] || !j["kind"] || !j["bus"] || !j["motor"])
+		PhysNode physical_node;
+		if (!joint_entry["name"] || !joint_entry["kind"] || !joint_entry["bus"] || !joint_entry["motor"])
 		{
 			error = "板库存条目缺 name/kind/bus/motor: " + path;
 			return false;
 		}
-		n.name = j["name"].as<std::string>();
-		if (seen.count(n.name) != 0)
+		physical_node.name = joint_entry["name"].as<std::string>();
+		if (seen.count(physical_node.name) != 0)
 		{
-			error = "板库存关节重名: " + n.name;
+			error = "板库存关节重名: " + physical_node.name;
 			return false;
 		}
-		seen[n.name] = true;
+		seen[physical_node.name] = true;
 		// 槽位字段复用 parseJointSlot 的词表与缺省 (kind 字符串 → SlotKind/状态机选择)
-		std::unordered_map<std::string, std::string> p;
-		p["slot_kind"] = j["kind"].as<std::string>();
-		p["slot_bus"] = std::to_string(j["bus"].as<int>());
-		p["slot_motor"] = std::to_string(j["motor"].as<int>());
-		if (j["direction"])
+		std::unordered_map<std::string, std::string> slot_parameters;
+		slot_parameters["slot_kind"] = joint_entry["kind"].as<std::string>();
+		slot_parameters["slot_bus"] = joint_entry["bus"].as<std::string>();
+		slot_parameters["slot_motor"] = joint_entry["motor"].as<std::string>();
+		if (joint_entry["direction"])
 		{
-			p["slot_direction"] = j["direction"].as<std::string>();
+			slot_parameters["slot_direction"] = joint_entry["direction"].as<std::string>();
 		}
-		if (j["rx_extra_sign"])
+		if (joint_entry["rx_extra_sign"])
 		{
-			p["slot_rx_extra_sign"] = j["rx_extra_sign"].as<std::string>();
+			slot_parameters["slot_rx_extra_sign"] = joint_entry["rx_extra_sign"].as<std::string>();
 		}
-		if (j["pcl_kp"])
+		if (joint_entry["pcl_kp"])
 		{
-			p["slot_pcl_kp"] = j["pcl_kp"].as<std::string>();
+			slot_parameters["slot_pcl_kp"] = joint_entry["pcl_kp"].as<std::string>();
 		}
-		if (j["pcl_kd"])
+		if (joint_entry["pcl_kd"])
 		{
-			p["slot_pcl_kd"] = j["pcl_kd"].as<std::string>();
+			slot_parameters["slot_pcl_kd"] = joint_entry["pcl_kd"].as<std::string>();
 		}
-		if (j["bus"].as<int>() < 0 || j["bus"].as<int>() > UINT8_MAX || j["motor"].as<int>() < 0 || j["motor"].as<int>() > UINT8_MAX)
+		if (!parseJointSlot(slot_parameters, physical_node.slot, error))
 		{
-			error = "invalid physical slot address: " + n.name;
 			return false;
 		}
-		n.slot = parseJointSlot(p);
-		if (n.slot.slot.kind == unistackbot_protocol::SlotKind::kUnused)
+		if (physical_node.slot.slot.kind == unistackbot_protocol::SlotKind::kUnused)
 		{
-			error = "板库存条目 kind 不在词表 (arm_head|wheel_drive|steer|lift): " + n.name;
+			error = "板库存条目 kind 不在词表 (arm_head|wheel_drive|steer|lift): " + physical_node.name;
 			return false;
 		}
-		nodes.push_back(std::move(n));
+		nodes.push_back(std::move(physical_node));
 	}
 	if (nodes.empty())
 	{
@@ -187,7 +241,7 @@ struct PhysNode
 }
 
 // 双源槽位对账: URDF slot param 与库存逐字段相等 (未声明字段跳过——库存为单一来源)
-[[nodiscard]] bool slotParamsMatch(const std::unordered_map<std::string, std::string> & urdf, const unistackbot_protocol::SlotConv & slot, std::string & why)
+[[nodiscard]] bool slotParamsMatch(const std::unordered_map<std::string, std::string> & urdf, const unistackbot_protocol::SlotConv & slot, std::string & detail)
 {
 	// 每次调用现算 (static 会固化首次传入的 slot 值——实测所有关节都跟第一个关节比, 装配对账全错)
 	const struct
@@ -202,29 +256,43 @@ struct PhysNode
 		{"slot_pcl_kp", slot.pcl_kp},
 		{"slot_pcl_kd", slot.pcl_kd},
 	};
-	for (const auto & f : fields)
+	for (const auto & field : fields)
 	{
-		const auto it = urdf.find(f.key);
+		const auto it = urdf.find(field.key);
 		if (it == urdf.end())
 		{
 			continue;
 		}
-		char * end = nullptr;
-		const double value = std::strtod(it->second.c_str(), &end);
-		if (end == it->second.c_str() || *end || value != f.value)
+		double value{};
+		std::uint8_t address{};
+		bool accepted = false;
+		if (it->first == "slot_bus" || it->first == "slot_motor")
 		{
-			why = std::string(f.key) + "=" + it->second + " vs 库存 " + std::to_string(f.value);
+			accepted = parseNumber(it->second, address);
+			value = address;
+		}
+		else
+		{
+			accepted = parseNumber(it->second, value);
+		}
+		if (!accepted || value != field.value)
+		{
+			detail = std::string(field.key) + "=" + it->second + " vs 库存 " + std::to_string(field.value);
 			return false;
 		}
 	}
 	const auto kind = urdf.find("slot_kind");
 	if (kind != urdf.end())
 	{
-		std::unordered_map<std::string, std::string> p{{"slot_kind", kind->second}};
-		const auto parsed = unistackbot_udp_board::parseJointSlot(p);
+		std::unordered_map<std::string, std::string> kind_parameters{{"slot_kind", kind->second}};
+		JointSlot parsed;
+		if (!parseJointSlot(kind_parameters, parsed, detail))
+		{
+			return false;
+		}
 		if (parsed.slot.kind != slot.kind)
 		{
-			why = std::string("slot_kind=") + kind->second + " vs 库存 kind 不一致";
+			detail = std::string("slot_kind=") + kind->second + " vs 库存 kind 不一致";
 			return false;
 		}
 	}
@@ -247,7 +315,11 @@ bool configureUdpBoard(const unistackbot_bus::RawBusSpec & raw, unistackbot_bus:
 		return false;
 	}
 	cfg.sensors = raw.sensors;
-	const auto board = parseBoardParams(raw.bus_params);
+	BoardAssembly board;
+	if (!parseBoardParams(raw.bus_params, board, error))
+	{
+		return false;
+	}
 	std::copy_n(board.ctrl_words, 4, cfg.board_ctrl_word);
 	cfg.board_feedback_timeout_s = board.feedback_timeout_s;
 
@@ -270,16 +342,15 @@ bool configureUdpBoard(const unistackbot_bus::RawBusSpec & raw, unistackbot_bus:
 	}
 	else
 	{
-		for (const auto & j : raw.joints)
+		for (const auto & joint_entry : raw.joints)
 		{
-			const auto parsed = parseJointSlot(j.params);
-			// Omitted kind retains the legacy unused slot. An explicit typo must fail.
-			if (j.params.count("slot_kind") && parsed.slot.kind == unistackbot_protocol::SlotKind::kUnused)
+			JointSlot parsed;
+			if (!parseJointSlot(joint_entry.params, parsed, error))
 			{
-				error = "invalid slot_kind: " + j.name;
+				error = joint_entry.name + ": " + error;
 				return false;
 			}
-			inventory.push_back({j.name, parsed});
+			inventory.push_back({joint_entry.name, parsed});
 		}
 	}
 	std::map<std::string, std::size_t> indices;
@@ -314,13 +385,14 @@ bool configureUdpBoard(const unistackbot_bus::RawBusSpec & raw, unistackbot_bus:
 			error = "missing or duplicate logical joint: " + joint.name;
 			return false;
 		}
-		const auto p = it->second;
-		if (!slotParamsMatch(joint.params, cfg.board_layout.slots[p], error) || !parseNodeGains(joint, cfg.nodes[p], error) || !parseDisabledPolicy(joint, result.disabled_policy[p], error))
+		const auto physical_index = it->second;
+		if (!slotParamsMatch(joint.params, cfg.board_layout.slots[physical_index], error) || !parseNodeGains(joint, cfg.nodes[physical_index], error) ||
+			!parseDisabledPolicy(joint, result.disabled_policy[physical_index], error))
 		{
 			return false;
 		}
-		cfg.nodes[p].params = joint.params;
-		result.logical_to_physical.push_back(p);
+		cfg.nodes[physical_index].params = joint.params;
+		result.logical_to_physical.push_back(physical_index);
 		indices.erase(it);
 	}
 	out = std::move(result);

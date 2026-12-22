@@ -38,8 +38,8 @@ TX 按协议 FrameSpec.frame_len 分型 (≤8 → can_frame 16B / >8 → canfd_f
 v1 消费者达妙 = 纯经典。
 链路装配 (P7): 主站不配 ip link (bitrate/restart-ms/txqueuelen 由外部脚本);
 bind 失败 = 接口不存在, fail-fast。
-安全默认: start 后未 publish 过命令 = 安全怠速 (idle_command, DmSafety=锚定
-阻尼 MIT 维持保持力); quick_stop 原子旗压一切 (含意图)。慢通道 kUnsupported。
+安全默认: start 后未 publish 过命令 = 安全怠速 (idleCommand, DmSafety=锚定
+阻尼 MIT 维持保持力); quickStop 原子旗压一切 (含意图)。慢通道 kUnsupported。
 生命周期: stop() 关 socket、start() 复位闩锁/循环态——可重启。
 */
 
@@ -69,25 +69,25 @@ public:
 
 	[[nodiscard]] bool start(const unistackbot_bus::MasterConfig & cfg) override;
 	void stop() override;
-	void publish_cmd(const unistackbot_protocol::NodeCommand * cmds, std::size_t n) override;
-	using MasterBase::publish_cmd; // vector 便利重载不因 override 遮蔽
-	[[nodiscard]] bool take_state(std::vector<unistackbot_bus::NodeSnapshot> & out) override;
-	void quick_stop() override;
+	void publishCommand(const unistackbot_protocol::NodeCommand * cmds, std::size_t n) override;
+	using MasterBase::publishCommand; // vector 便利重载不因 override 遮蔽
+	[[nodiscard]] bool takeState(std::vector<unistackbot_bus::NodeSnapshot> & out) override;
+	void quickStop() override;
 	void enable(std::uint8_t node_id) override;
 	void disable(std::uint8_t node_id) override;
-	void fault_clear() override;
+	void clearFault() override;
 	[[nodiscard]] unistackbot_statemachine::NeutralState state() const override;
-	[[nodiscard]] unistackbot_bus::ParamStatus read_param(std::uint8_t, std::uint32_t, std::uint64_t &, int) override
+	[[nodiscard]] unistackbot_bus::ParamStatus readParameter(std::uint8_t, std::uint32_t, std::uint64_t &, int) override
 	{
 		return unistackbot_bus::ParamStatus::kUnsupported;
 	}
-	[[nodiscard]] unistackbot_bus::ParamStatus write_param(std::uint8_t, std::uint32_t, std::uint64_t, int) override
+	[[nodiscard]] unistackbot_bus::ParamStatus writeParameter(std::uint8_t, std::uint32_t, std::uint64_t, int) override
 	{
 		return unistackbot_bus::ParamStatus::kUnsupported;
 	}
 
 	// 单节点安全状态机只读访问 (测试消费; 使能/断使能/清故障经意图接口)
-	[[nodiscard]] const unistackbot_statemachine::NodeSafety & node_safety(std::size_t index) const;
+	[[nodiscard]] const unistackbot_statemachine::NodeSafety & nodeSafety(std::size_t index) const;
 
 	[[nodiscard]] Telemetry telemetry() const
 	{
@@ -109,7 +109,7 @@ public:
 		return running_.load();
 	}
 
-	[[nodiscard]] unistackbot_bus::BusTimingStats timing_stats() const override
+	[[nodiscard]] unistackbot_bus::BusTimingStats timingStats() const override
 	{
 		return timing_.snapshot();
 	}

@@ -186,7 +186,7 @@ bool decodeFrame(const std::uint8_t * frame, std::size_t len, NodeFeedback & fb,
 
 } // namespace unitree_im
 
-FrameSpec UnitreeImCore::framespec() const
+FrameSpec UnitreeImCore::frameSpec() const
 {
 	FrameSpec spec;
 	spec.header0 = unitree_im::kFbHeader0;

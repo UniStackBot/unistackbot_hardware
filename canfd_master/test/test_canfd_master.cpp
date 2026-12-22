@@ -8,8 +8,8 @@
  *   [装配] CAN ID 缺失/重复拒绝 / 未知接口拒绝 / 未知协议拒绝
  *   [活性] start 后 tx 每拍必发 (P1 红线) / rx 分发 / state→kReady
  *   [意图] enable→kEnabled / disable→kReady / 命令流位置收敛 (FakeMotor 物理跟踪)
- *   [安全] quick_stop 锚定 (FakeMotor cmd 仍到但受控) / 意图在 FAULT 期失效
- *   [故障] force_err→kFault 粘性 / fault_clear 握手回 READY
+ *   [安全] quickStop 锚定 (FakeMotor cmd 仍到但受控) / 意图在 FAULT 期失效
+ *   [故障] force_err→kFault 粘性 / clearFault 握手回 READY
  *   [陈旧] silent→stale_cycles 后 kUnknown (信念撤销)
  *   [P8]   FakeMotor 死后 rx 恒 0 而 tx 增长 (无自环污染)
 */
@@ -20,7 +20,14 @@
 
 #include <chrono>
 #include <cstdio>
+#include <string_view>
 #include <thread>
+
+#include <linux/can/error.h>
+#include <linux/can/raw.h>
+#include <sys/ioctl.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
 using unistackbot_bus::MasterConfig;
 using unistackbot_bus::NodeSnapshot;
@@ -74,10 +81,33 @@ MasterConfig makeCfg(const char * master_if)
 	return cfg;
 }
 
+bool sendCanError(const char * interface, canid_t error)
+{
+	const int socket_fd = socket(PF_CAN, SOCK_RAW | SOCK_CLOEXEC, CAN_RAW);
+	if (socket_fd < 0)
+	{
+		return false;
+	}
+	sockaddr_can address{};
+	address.can_family = AF_CAN;
+	ifreq request{};
+	std::snprintf(request.ifr_name, sizeof(request.ifr_name), "%s", interface);
+	if (ioctl(socket_fd, SIOCGIFINDEX, &request) == 0)
+	{
+		address.can_ifindex = request.ifr_ifindex;
+	}
+	can_frame frame{};
+	frame.can_id = CAN_ERR_FLAG | error;
+	frame.can_dlc = CAN_ERR_DLC;
+	const bool sent = address.can_ifindex != 0 && sendto(socket_fd, &frame, sizeof(frame), 0, reinterpret_cast<const sockaddr *>(&address), sizeof(address)) == static_cast<ssize_t>(sizeof(frame));
+	close(socket_fd);
+	return sent;
+}
+
 std::vector<NodeSnapshot> states(CanFdMaster & m)
 {
 	std::vector<NodeSnapshot> out(2);
-	(void)m.take_state(out);
+	(void)m.takeState(out);
 	return out;
 }
 } // namespace
@@ -117,13 +147,20 @@ int main(int argc, char ** argv)
 		check(!m.start(cfg), "装配: 未知协议拒绝");
 	}
 
+	{
+		CanFdMaster master;
+		auto config = makeCfg(master_if);
+		config.nodes[0].statemachine = "unitree_im";
+		check(!master.start(config), "P34 reject cross-family CAN protocol/state machine");
+	}
+
 	// ---- [活性] 主站 + FakeMotor 对打 ----
 	CanFdMaster m;
 	MasterConfig cfg = makeCfg(master_if);
 	{
 		using unistackbot_bus::TimingMode;
 		auto unsupported = cfg;
-		check(m.timing_capabilities().supports(TimingMode::kDetached), "detached capability");
+		check(m.timingCapabilities().supports(TimingMode::kDetached), "detached capability");
 		for (auto mode : {TimingMode::kTimeGrid, TimingMode::kPhaseLock, TimingMode::kHardwarePaced})
 		{
 			unsupported.timing_mode = mode;
@@ -142,7 +179,7 @@ int main(int argc, char ** argv)
 	check(m.running(), "running 置位");
 	spin(30);
 	std::vector<NodeSnapshot> first(2);
-	check(m.take_state(first) && !first[0].valid && !first[0].stamp_ns, "before first RX");
+	check(m.takeState(first) && !first[0].valid && !first[0].stamp_ns, "before first RX");
 	FakeMotor motor1(0x01, 0x11, DmMotorType::kDm4310, motor_if);
 	FakeMotor motor2(0x02, 0x12, DmMotorType::kDm4310, motor_if);
 	motor1.start();
@@ -181,7 +218,7 @@ int main(int argc, char ** argv)
 		cmds[0].tau = 0.0;
 		cmds[0].speed = 0.25;
 		cmds[0].tau = 0.5;
-		m.publish_cmd(cmds);
+		m.publishCommand(cmds);
 		spin(50);
 		const auto live_gain = motor1.gains.load();
 		const auto live_bits = motor1.velocity_torque.load();
@@ -193,42 +230,85 @@ int main(int argc, char ** argv)
 		for (double x : {-1., 16.})
 		{
 			cmds[0].kp = x;
-			m.publish_cmd(cmds);
+			m.publishCommand(cmds);
 			spin(30);
 			check(motor1.gains == safe_gain && motor1.velocity_torque == 0x7ff7ffu, "CAN invalid gain hold");
 		}
 		cmds[0].kp = 6.25;
-		check(motor1.velocity_torque == 0x7ff7ffu && m.timing_stats().deadline_misses, "CAN deadline: zero velocity/torque wire codes");
-		m.publish_cmd(cmds);
+		check(motor1.velocity_torque == 0x7ff7ffu && m.timingStats().deadline_misses, "CAN deadline: zero velocity/torque wire codes");
+		m.publishCommand(cmds);
 		spin(30);
 		check(motor1.velocity_torque == live_bits, "CAN fresh command resumes");
 		cmds[0].speed = cmds[0].tau = 0;
-		m.publish_cmd(cmds);
+		m.publishCommand(cmds);
 		spin(2000); // ~1000 拍 PD 收敛 (ω=2.5, ~5 时间常数)
-		const auto timing = m.timing_stats();
+		const auto timing = m.timingStats();
 		check(
 			timing.tx_cycles > 1 && timing.period_target_ns && timing.period_min_ns && timing.period_p99_ns <= timing.period_max_ns && timing.cmd_wait_count &&
 				timing.cmd_wait_min_ns <= timing.cmd_wait_p99_ns && timing.cmd_wait_p99_ns <= timing.cmd_wait_max_ns && timing.repeated_cmd_cycles,
 			"TX period, new command latency and repeated cycles");
 		auto st = states(m);
-		check(st[0].fb.position > 0.9 && st[0].fb.position < 1.1, "位置收敛 (FakeMotor PD 跟踪)");
+		check(st[0].feedback.position > 0.9 && st[0].feedback.position < 1.1, "位置收敛 (FakeMotor PD 跟踪)");
 		check(st[1].state == NeutralState::kReady, "节点2 idle 帧不使能");
 	}
 	m.disable(0x01);
 	spin(150);
 	check(states(m)[0].state == NeutralState::kReady, "disable→kReady");
 
-	// ---- [安全] quick_stop ----
+	// ---- [安全] quickStop ----
 	m.enable(0x01);
 	spin(150);
-	m.quick_stop();
+	m.quickStop();
 	spin(150);
 	{
 		auto st = states(m);
-		check(st[0].fb.position < 1.2, "急停后位置受控 (锚定不砸)");
+		check(st[0].feedback.position < 1.2, "急停后位置受控 (锚定不砸)");
 		const auto t = m.telemetry();
 		check(t.tx_frames > 400, "急停期仍发帧 (safety_stop 形态, P1)");
 	}
+	std::vector<NodeCommand> stopped_target(2);
+	stopped_target[0].mode = NodeMode::kRun;
+	stopped_target[0].watchdog_enable = true;
+	stopped_target[0].speed = 0.35;
+	stopped_target[0].tau = 0.3;
+	stopped_target[0].kp = 5;
+	stopped_target[0].kd = 1;
+	m.enable(0x01);
+	m.publishCommand(stopped_target);
+	spin(40);
+	check(motor1.velocity_torque == 0x7ff7ffu, "P0-3 CAN enable does not release quickStop");
+	m.clearFault();
+	spin(40);
+	check(motor1.velocity_torque == 0x7ff7ffu, "P0-3 CAN recovery does not replay old command");
+	m.publishCommand(stopped_target);
+	spin(40);
+	check(motor1.velocity_torque != 0x7ff7ffu, "P0-3 CAN fresh publish resumes");
+
+	if (std::string_view(master_if).substr(0, 4) == "vcan")
+	{
+		const auto previous = m.telemetry().busoff_events;
+		check(sendCanError(master_if, CAN_ERR_BUSOFF), "P0-3 inject vCAN bus-off");
+		spin(30);
+		const auto stopped_tx = m.telemetry().tx_frames;
+		spin(25);
+		check(m.telemetry().busoff_events == previous + 1 && m.telemetry().tx_frames == stopped_tx, "P0-3 CAN bus-off suspends TX");
+		m.clearFault();
+		spin(20);
+		check(sendCanError(master_if, CAN_ERR_RESTARTED), "P0-3 inject vCAN restart");
+		spin(40);
+		check(m.telemetry().tx_frames > stopped_tx && motor1.velocity_torque == 0x7ff7ffu, "P0-3 CAN restart only sends safe frames");
+		m.publishCommand(stopped_target);
+		spin(40);
+		check(motor1.velocity_torque == 0x7ff7ffu, "P0-3 CAN restarted latch ignores a new command");
+		m.clearFault();
+		spin(30);
+		check(motor1.velocity_torque == 0x7ff7ffu, "P0-3 CAN explicit recovery still requires fresh command");
+		m.publishCommand(stopped_target);
+		spin(40);
+		check(motor1.velocity_torque != 0x7ff7ffu, "P0-3 CAN post-restart fresh publish resumes");
+	}
+	m.quickStop();
+	spin(40);
 	// stop/start 重启复位急停闩锁
 	m.stop();
 	check(!m.running(), "stop 后 running 清零");
@@ -236,7 +316,7 @@ int main(int argc, char ** argv)
 	spin(200);
 	check(states(m)[0].state == NeutralState::kReady, "重启后 FakeMotor 回显恢复");
 
-	// ---- [故障] force_err → FAULT 粘性 → fault_clear 握手 ----
+	// ---- [故障] force_err → FAULT 粘性 → clearFault 握手 ----
 	motor1.set_force_err(0x8); // 过压
 	spin(200);
 	check(states(m)[0].state == NeutralState::kFault, "err=8 → kFault");
@@ -247,9 +327,9 @@ int main(int argc, char ** argv)
 	m.enable(0x01);
 	spin(150);
 	motor1.set_force_err(0);
-	m.fault_clear();
+	m.clearFault();
 	spin(250);
-	check(states(m)[0].state == NeutralState::kReady, "fault_clear 握手 → kReady");
+	check(states(m)[0].state == NeutralState::kReady, "clearFault 握手 → kReady");
 
 	// ---- [陈旧] silent → kUnknown 信念撤销 ----
 	motor1.set_silent(true);

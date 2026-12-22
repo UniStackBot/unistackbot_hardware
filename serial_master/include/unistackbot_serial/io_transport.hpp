@@ -25,7 +25,7 @@ public:
 	// 写: 返回写入字节数, 出错返回 -1 (部分写由调用方检查重试——泵侧单帧 20B)
 	[[nodiscard]] virtual ssize_t write(const std::uint8_t * buf, std::size_t n) = 0;
 	// 可读字节数 (排干读辅助)
-	[[nodiscard]] virtual std::size_t bytes_available() const = 0;
+	[[nodiscard]] virtual std::size_t bytesAvailable() const = 0;
 	// 关闭并释放 (幂等)
 	virtual void close() = 0;
 };

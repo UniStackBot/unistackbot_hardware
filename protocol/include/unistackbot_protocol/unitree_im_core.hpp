@@ -72,15 +72,15 @@ public:
 	{
 		return ProtocolKind::kActuator;
 	}
-	[[nodiscard]] bool ratio_valid(double ratio) const override
+	[[nodiscard]] bool isRatioValid(double ratio) const override
 	{
 		return ratio > 0.0;
 	}
-	[[nodiscard]] bool id_valid(std::uint8_t node_id) const override
+	[[nodiscard]] bool isNodeIdValid(std::uint8_t node_id) const override
 	{
 		return node_id <= 14;
 	} // 15=广播
-	[[nodiscard]] FrameSpec framespec() const override;
+	[[nodiscard]] FrameSpec frameSpec() const override;
 	[[nodiscard]] std::size_t encode(std::uint8_t * buf, std::size_t cap, const NodeCommand & cmd, std::uint8_t node_id, double ratio) const override;
 	[[nodiscard]] bool decode(const std::uint8_t * frame, std::size_t len, NodeFeedback & fb, double ratio) const override;
 };

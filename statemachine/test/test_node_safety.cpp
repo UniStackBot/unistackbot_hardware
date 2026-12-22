@@ -101,21 +101,21 @@ int main()
 	check(s.state() == NeutralState::kFault, "FAULT sticky (error gone but stays)");
 
 	// 正确恢复路径: request_clear → confirm → READY
-	s.request_fault_clear();
-	check(s.fault_clear_requested(), "fault clear requested");
-	s.confirm_fault_cleared();
+	s.requestFaultClear();
+	check(s.isFaultClearRequested(), "fault clear requested");
+	s.confirmFaultCleared();
 	check(s.state() == NeutralState::kReady, "confirmed clear → DE-ENERGIZED");
 
 	// ── ② 使能守卫 ──
 	std::unique_ptr<NodeSafety> ns2 = unistackbot_statemachine::createNodeSafety("unitree_im");
 	ns2->update(fbWith(NodeMode::kStop, 1.5)); // DE-ENERGIZED, pos=1.5
 
-	check(ns2->can_enable(), "DE-ENERGIZED can enable");
-	ns2->request_enable();
-	check(ns2->enable_requested(), "enable request accepted");
+	check(ns2->canEnable(), "DE-ENERGIZED can enable");
+	ns2->requestEnable();
+	check(ns2->isEnableRequested(), "enable request accepted");
 
 	// 使能命令: 锚定实测位 + 协议先验 kp/kd (单一事实源在协议轴)
-	NodeCommand ec = ns2->enable_command();
+	NodeCommand ec = ns2->enableCommand();
 	check(ec.mode == NodeMode::kRun, "enable cmd mode=RUN");
 	check(std::fabs(ec.position - 1.5) < 1e-12, "enable cmd pos = measured (no jump)");
 	check(std::fabs(ec.kp - unistackbot_protocol::unitree_im::kPriorKp) < 1e-12, "enable cmd kp = prior");
@@ -124,30 +124,30 @@ int main()
 
 	// OFFLINE 禁使能
 	std::unique_ptr<NodeSafety> ns3 = unistackbot_statemachine::createNodeSafety("unitree_im");
-	check(!ns3->can_enable(), "OFFLINE cannot enable");
-	ns3->request_enable();
-	check(!ns3->enable_requested(), "OFFLINE enable request rejected");
+	check(!ns3->canEnable(), "OFFLINE cannot enable");
+	ns3->requestEnable();
+	check(!ns3->isEnableRequested(), "OFFLINE enable request rejected");
 
 	// FAULT 禁使能
 	std::unique_ptr<NodeSafety> ns4 = unistackbot_statemachine::createNodeSafety("unitree_im");
 	ns4->update(fbWith(NodeMode::kStop, 0.0, false, 0x10u));
-	check(!ns4->can_enable(), "FAULT cannot enable");
-	ns4->request_enable();
-	check(!ns4->enable_requested(), "FAULT enable request rejected");
+	check(!ns4->canEnable(), "FAULT cannot enable");
+	ns4->requestEnable();
+	check(!ns4->isEnableRequested(), "FAULT enable request rejected");
 
 	// 带故障时已有的使能请求被自动清除
 	std::unique_ptr<NodeSafety> ns5 = unistackbot_statemachine::createNodeSafety("unitree_im");
 	ns5->update(fbWith(NodeMode::kStop)); // DE-ENERGIZED
-	ns5->request_enable();
-	check(ns5->enable_requested(), "enable requested before fault");
+	ns5->requestEnable();
+	check(ns5->isEnableRequested(), "enable requested before fault");
 	ns5->update(fbWith(NodeMode::kRun, 0.0, false, 0x100u)); // 故障来了
 	check(ns5->state() == NeutralState::kFault, "now in FAULT");
-	check(!ns5->enable_requested(), "enable request auto-cleared on fault");
+	check(!ns5->isEnableRequested(), "enable request auto-cleared on fault");
 
 	// ── ③ 断使能命令 ──
 	std::unique_ptr<NodeSafety> ns6 = unistackbot_statemachine::createNodeSafety("unitree_im");
 	ns6->update(fbWith(NodeMode::kRun, 2.0));
-	NodeCommand dc = ns6->disable_command();
+	NodeCommand dc = ns6->disableCommand();
 	check(dc.mode == NodeMode::kStop, "disable cmd mode=STOP");
 	check(dc.watchdog_enable, "disable cmd watchdog on");
 	check(dc.kp == 0.0 && dc.kd == 0.0, "disable cmd zero gains");
@@ -155,23 +155,23 @@ int main()
 	// ── ④ 故障清除 ──
 	std::unique_ptr<NodeSafety> ns7 = unistackbot_statemachine::createNodeSafety("unitree_im");
 	ns7->update(fbWith(NodeMode::kStop, 0.0, false, 0x100u));
-	check(ns7->can_clear_fault(), "FAULT can clear");
-	ns7->request_fault_clear();
-	check(ns7->fault_clear_requested(), "fault clear requested");
+	check(ns7->canClearFault(), "FAULT can clear");
+	ns7->requestFaultClear();
+	check(ns7->isFaultClearRequested(), "fault clear requested");
 	// 非 FAULT 态请求无效
 	std::unique_ptr<NodeSafety> ns8 = unistackbot_statemachine::createNodeSafety("unitree_im");
 	ns8->update(fbWith(NodeMode::kStop)); // DE-ENERGIZED
-	check(!ns8->can_clear_fault(), "non-FAULT cannot clear");
-	ns8->request_fault_clear();
-	check(!ns8->fault_clear_requested(), "non-FAULT clear request rejected");
+	check(!ns8->canClearFault(), "non-FAULT cannot clear");
+	ns8->requestFaultClear();
+	check(!ns8->isFaultClearRequested(), "non-FAULT clear request rejected");
 	// confirm 守卫: 非 FAULT 或 error 未清时无效
 	ns7->update(fbWith(NodeMode::kStop, 0.0, false, 0x100u)); // 仍带故障
-	ns7->confirm_fault_cleared();
+	ns7->confirmFaultCleared();
 	check(ns7->state() == NeutralState::kFault, "confirm ignored while error set");
 	ns7->update(fbWith(NodeMode::kStop)); // error 清了
-	ns7->confirm_fault_cleared();
+	ns7->confirmFaultCleared();
 	check(ns7->state() == NeutralState::kReady, "confirm with clean fb → READY");
-	check(!ns7->fault_clear_requested(), "confirm consumes request");
+	check(!ns7->isFaultClearRequested(), "confirm consumes request");
 
 	// ── ⑤ 防跳变: 断使能期间位置变化 ──
 	std::unique_ptr<NodeSafety> ns9 = unistackbot_statemachine::createNodeSafety("unitree_im");
@@ -181,12 +181,12 @@ int main()
 	ns9->update(fbWith(NodeMode::kStop, 1.3));
 
 	// 使能命令应该用 1.3 (最新实测), 不是 1.0 (旧位置) 也不是 0 (零位)
-	NodeCommand ec2 = ns9->enable_command();
+	NodeCommand ec2 = ns9->enableCommand();
 	check(std::fabs(ec2.position - 1.3) < 1e-12, "enable pos = latest measured (1.3), not old (1.0) or zero");
 
 	// ── 请求清理 ──
-	ns9->clear_requests();
-	check(!ns9->enable_requested() && !ns9->disable_requested(), "requests cleared");
+	ns9->clearRequests();
+	check(!ns9->isEnableRequested() && !ns9->isDisableRequested(), "requests cleared");
 
 	// ── BoardSafety: 板灾难位 0x7E → kFault 粘性 (mos 吸收, 2026-11-02) ──
 	{
@@ -207,8 +207,8 @@ int main()
 			board->update(ok_fb);
 			check(board->state() == NeutralState::kFault, "灾难 FAULT 粘性");
 
-			board->request_fault_clear();
-			board->confirm_fault_cleared();
+			board->requestFaultClear();
+			board->confirmFaultCleared();
 			check(board->state() == NeutralState::kReady, "清握手后回 kReady");
 		}
 	}

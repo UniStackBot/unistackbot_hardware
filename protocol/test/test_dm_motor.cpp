@@ -234,9 +234,9 @@ int main()
 		const std::uint8_t fbframe[8] = {0x01, static_cast<std::uint8_t>((q_u >> 8) & 0xFF), static_cast<std::uint8_t>(q_u & 0xFF), 0x00, 0x00, 0x00, 30, 30};
 		check(p4340->decode(fbframe, 8, fb, 1.0), "接口多态 decode");
 		check(std::abs(fb.position - 1.0) < 5e-4, "4340 档位量程生效 (1LSB=3.8e-4 量化容差)");
-		// framespec: CAN 无帧头/CRC
-		auto spec = p4310->framespec();
-		check(spec.frame_len == 8 && spec.header0 == 0 && spec.crc_offset == 0, "framespec CAN 语义");
+		// frameSpec: CAN 无帧头/CRC
+		auto spec = p4310->frameSpec();
+		check(spec.frame_len == 8 && spec.header0 == 0 && spec.crc_offset == 0, "frameSpec CAN 语义");
 		bool found = false;
 		for (const auto & n : unistackbot_protocol::availableProtocolCores())
 		{

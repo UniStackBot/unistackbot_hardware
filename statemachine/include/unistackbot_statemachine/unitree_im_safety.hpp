@@ -14,7 +14,7 @@
 // 单一事实源)——"使能即锁定"是宇树 MIT 特有语义, CiA402 无此概念。
 // 断使能命令: mode 0 + 看门狗位 (安全怠速, 驱动器看门狗为安全终点)。
 // 清故障: request → 泵发 kClear 帧 (mode 6 + tor_raw=-256 魔数) → error=0
-// 确认 → confirm_fault_cleared()。
+// 确认 → confirmFaultCleared()。
 
 namespace unistackbot_statemachine
 {
@@ -24,8 +24,8 @@ class UnitreeImSafety final : public NodeSafety
 public:
 	void update(const unistackbot_protocol::NodeFeedback & fb) override;
 
-	[[nodiscard]] unistackbot_protocol::NodeCommand enable_command() const override;
-	[[nodiscard]] unistackbot_protocol::NodeCommand disable_command() const override;
+	[[nodiscard]] unistackbot_protocol::NodeCommand enableCommand() const override;
+	[[nodiscard]] unistackbot_protocol::NodeCommand disableCommand() const override;
 };
 
 } // namespace unistackbot_statemachine

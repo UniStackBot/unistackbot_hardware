@@ -161,7 +161,7 @@ bind(s, &addr, ...);  // if_nametoindex(cfg.interface)
 |---|---|
 | 形态 B 线程1 | bus_thread 骨架 |
 | v3 语义 | step() 权威;状态机词汇中立(Piper 协议映射到 READY/ENABLED/QUICK_STOP/FAULT) |
-| master.hpp 五要素 | ①生命周期 start/stop+state() 出口,调度参数配置化 ②中立词汇+能力声明(无DC/心跳看门狗/收帧级ts) ③快照语义接口/双缓冲内部 ④quick_stop 原子旗+fault 查询同形 ⑤零协议类型泄漏 |
+| master.hpp 五要素 | ①生命周期 start/stop+state() 出口,调度参数配置化 ②中立词汇+能力声明(无DC/心跳看门狗/收帧级ts) ③快照语义接口/双缓冲内部 ④quickStop() 停机代次与 clearFault() 显式恢复 ⑤零协议类型泄漏 |
 | 看门狗链 | CM 盯 state_ex 陈旧;线程1 盯 cmd_ex 陈旧 + 心跳 + 错误队列;驱动器失能保护兜底 |
 | 延迟档案 | CAN 项 = 收帧级 ts + 实测抖动 → 喂 RL 训练侧延迟注入 |
 
@@ -217,7 +217,7 @@ bind(s, &addr, ...);  // if_nametoindex(cfg.interface)
 
 **节拍与急停定调(2026-10-21 用户拍板)**:
 - **CAN 节拍纯配置化**(`MasterConfig.rate_hz`),设计不预设——400/500Hz 是装机时按机型总线负载算的配置值(达妙预算账 67%@400Hz 留作装机参考),update_rate 与总线节拍本就解耦;
-- **quick_stop 形态暂定 A(软急停)**:锚定实测位+kd 阻尼 MIT 持续发(臂受控停,失能帧只留最底层)——与框架"断流=最后帧保持"语义同构;真机窗口实测后定稿(B=失能帧硬停,竖直臂重力下垂,仅操作员显式断使能/运输态用)。
+- **quickStop 形态暂定 A(软急停)**:锚定实测位+kd 阻尼 MIT 持续发(臂受控停,失能帧只留最底层)——与框架"断流=最后帧保持"语义同构;真机窗口实测后定稿(B=失能帧硬停,竖直臂重力下垂,仅操作员显式断使能/运输态用)。
 
 ## 9. 实施顺序(先证据后代码)
 

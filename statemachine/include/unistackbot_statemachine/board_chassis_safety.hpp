@@ -17,7 +17,7 @@
 //   其余                     → kReady (设备活着无故障; **永不 kEnabled**——无使能反馈)
 //
 // 使能语义归**模式确认证据** (总线层): bus4 节点的运动授权 = 该总线模式字已确认
-// (回包 status==word 握手) + 本机非 FAULT/kUnknown。本机 enable_command 仍提供
+// (回包 status==word 握手) + 本机非 FAULT/kUnknown。本机 enableCommand 仍提供
 // 锚定形态 (kRun + 实测位), enable 意图在干净帧到达时消费 (best-available 确认)。
 //
 // 停止形态: bus4 无臂侧 PCL 位置保持证据 (丝杆自锁/板侧行为待现场) ——
@@ -31,10 +31,10 @@ class BoardChassisSafety final : public NodeSafety
 {
 public:
 	void update(const unistackbot_protocol::NodeFeedback & fb) override;
-	[[nodiscard]] unistackbot_protocol::NodeCommand enable_command() const override;
-	[[nodiscard]] unistackbot_protocol::NodeCommand disable_command() const override;
-	[[nodiscard]] unistackbot_protocol::NodeCommand safety_stop_command() const override;
-	[[nodiscard]] unistackbot_protocol::NodeCommand idle_command() const override;
+	[[nodiscard]] unistackbot_protocol::NodeCommand enableCommand() const override;
+	[[nodiscard]] unistackbot_protocol::NodeCommand disableCommand() const override;
+	[[nodiscard]] unistackbot_protocol::NodeCommand safetyStopCommand() const override;
+	[[nodiscard]] unistackbot_protocol::NodeCommand idleCommand() const override;
 };
 
 } // namespace unistackbot_statemachine

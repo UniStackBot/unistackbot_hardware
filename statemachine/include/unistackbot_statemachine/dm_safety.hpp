@@ -25,12 +25,12 @@ class DmSafety final : public NodeSafety
 {
 public:
 	void update(const unistackbot_protocol::NodeFeedback & fb) override;
-	[[nodiscard]] unistackbot_protocol::NodeCommand enable_command() const override;
-	[[nodiscard]] unistackbot_protocol::NodeCommand disable_command() const override;
+	[[nodiscard]] unistackbot_protocol::NodeCommand enableCommand() const override;
+	[[nodiscard]] unistackbot_protocol::NodeCommand disableCommand() const override;
 	// 达妙覆写: 急停/驻留 = 锚定实测位 + 先验 kp/kd 阻尼 MIT (保持力, 不砸不掉);
 	// 失能态下 MIT 帧被驱动器忽略 (无害), 使能态下提供受控驻留
-	[[nodiscard]] unistackbot_protocol::NodeCommand safety_stop_command() const override;
-	[[nodiscard]] unistackbot_protocol::NodeCommand idle_command() const override;
+	[[nodiscard]] unistackbot_protocol::NodeCommand safetyStopCommand() const override;
+	[[nodiscard]] unistackbot_protocol::NodeCommand idleCommand() const override;
 };
 
 } // namespace unistackbot_statemachine

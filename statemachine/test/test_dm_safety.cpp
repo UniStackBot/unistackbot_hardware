@@ -91,7 +91,7 @@ int main()
 	// ---- Ready ↔ Enabled ----
 	sm.update(fbErr(0));
 	check(sm.state() == NeutralState::kFault, "FAULT 粘性 (err0 不自动离开)");
-	sm.confirm_fault_cleared(); // err 已是 0 → 握手成立
+	sm.confirmFaultCleared(); // err 已是 0 → 握手成立
 	check(sm.state() == NeutralState::kReady, "confirm (err=0) → Ready");
 	sm.update(fbErr(1));
 	check(sm.state() == NeutralState::kEnabled, "Ready+err1 → Enabled");
@@ -114,18 +114,18 @@ int main()
 		sf->update(fbErr(0)); // 故障间歇回 0
 		check(sf->state() == NeutralState::kFault, "粘性: 间歇回 0 不自动离开");
 		// 正道: request (FAULT 受理) → 泵发清帧 → err 回 0 → confirm
-		sf->request_fault_clear();
-		check(sf->fault_clear_requested(), "fault_clear 请求受理");
-		sf->confirm_fault_cleared();
+		sf->requestFaultClear();
+		check(sf->isFaultClearRequested(), "clearFault 请求受理");
+		sf->confirmFaultCleared();
 		check(sf->state() == NeutralState::kReady, "清故障握手完成 → Ready");
-		check(!sf->fault_clear_requested(), "confirm 后请求清");
+		check(!sf->isFaultClearRequested(), "confirm 后请求清");
 	}
 	{
 		auto sf = unistackbot_statemachine::createNodeSafety("dm4310");
 		sf->update(fbErr(9));
-		sf->request_fault_clear();
+		sf->requestFaultClear();
 		sf->update(fbErr(9)); // 清帧未生效 (err 仍故障)
-		sf->confirm_fault_cleared();
+		sf->confirmFaultCleared();
 		check(sf->state() == NeutralState::kFault, "err 未清 confirm 无效");
 	}
 
@@ -133,22 +133,22 @@ int main()
 	{
 		auto sf = unistackbot_statemachine::createNodeSafety("dm4310");
 		sf->update(fbErr(0)); // Ready
-		check(sf->can_enable() && !sf->can_clear_fault(), "Ready 守卫");
-		sf->request_enable();
-		check(sf->enable_requested(), "enable 请求受理");
+		check(sf->canEnable() && !sf->canClearFault(), "Ready 守卫");
+		sf->requestEnable();
+		check(sf->isEnableRequested(), "enable 请求受理");
 		sf->update(fbErr(1)); // 使能帧生效
-		check(sf->state() == NeutralState::kEnabled && !sf->enable_requested(), "err=1 确认清请求 (生命周期自持)");
-		sf->request_enable();
-		check(!sf->enable_requested(), "Enabled 态拒 enable 请求");
-		sf->request_disable();
-		check(sf->disable_requested(), "disable 请求受理");
+		check(sf->state() == NeutralState::kEnabled && !sf->isEnableRequested(), "err=1 确认清请求 (生命周期自持)");
+		sf->requestEnable();
+		check(!sf->isEnableRequested(), "Enabled 态拒 enable 请求");
+		sf->requestDisable();
+		check(sf->isDisableRequested(), "disable 请求受理");
 		sf->update(fbErr(0));
-		check(sf->state() == NeutralState::kReady && !sf->disable_requested(), "err=0 确认清 disable 请求");
+		check(sf->state() == NeutralState::kReady && !sf->isDisableRequested(), "err=0 确认清 disable 请求");
 		// 故障自动撤使能请求
-		sf->request_enable();
+		sf->requestEnable();
 		sf->update(fbErr(0xA));
-		check(sf->state() == NeutralState::kFault && !sf->enable_requested(), "故障撤 enable 请求");
-		check(!sf->can_enable(), "FAULT 拒 can_enable");
+		check(sf->state() == NeutralState::kFault && !sf->isEnableRequested(), "故障撤 enable 请求");
+		check(!sf->canEnable(), "FAULT 拒 canEnable");
 	}
 
 	// ---- 命令形态 + 端到端字节 (经 DmMotorCore) ----
@@ -156,13 +156,13 @@ int main()
 		auto sf = unistackbot_statemachine::createNodeSafety("dm4310");
 		DmMotorCore core(DmMotorType::kDm4310);
 		std::uint8_t f[8] = {};
-		const NodeCommand en = sf->enable_command();
+		const NodeCommand en = sf->enableCommand();
 		check(en.mode == NodeMode::kEnable, "enable = kEnable 独立帧");
 		check(core.encode(f, sizeof f, en, 1, 1.0) == 8 && f[7] == 0xFC && f[0] == 0xFF, "enable 端到端 FF×7+FC");
-		const NodeCommand dis = sf->disable_command();
+		const NodeCommand dis = sf->disableCommand();
 		check(dis.mode == NodeMode::kStop, "disable = kStop 失能帧");
 		check(core.encode(f, sizeof f, dis, 1, 1.0) == 8 && f[7] == 0xFD, "disable 端到端 FF×7+FD");
-		// 清故障帧由泵在 fault_clear_requested 时发 kClear
+		// 清故障帧由泵在 isFaultClearRequested 时发 kClear
 		NodeCommand clr;
 		clr.mode = NodeMode::kClear;
 		check(core.encode(f, sizeof f, clr, 1, 1.0) == 8 && f[7] == 0xFB, "clear 端到端 FF×7+FB");

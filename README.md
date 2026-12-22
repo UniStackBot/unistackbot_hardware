@@ -34,7 +34,7 @@ flowchart TB
 
 | 目录 | 包名 | 职责与关键实现 |
 |---|---|---|
-| [bus/](bus/README.md) | `unistackbot_bus` | `MasterBase` 抽象基类（支持关节与可选 `take_sensors()` 传感器快照）、主站注册工厂 `MasterFactory`、协议无关拓扑装配钩子 `BusConfigurator` |
+| [bus/](bus/README.md) | `unistackbot_bus` | `MasterBase` 抽象基类（支持关节与可选 `takeSensors()` 传感器快照）、主站注册工厂 `MasterFactory`、协议无关拓扑装配钩子 `BusConfigurator` |
 | `protocol/` | `unistackbot_protocol` | `ProtocolCore` 统一编解码接口与工厂，内置达妙电机（`dm_motor_core`）、宇树电机（`unitree_im_core`）、板卡二进制协议 V1/V2（`board_protocol`）及离线回环假板 `fake_board` |
 | `statemachine/` | `unistackbot_statemachine` | 中立设备状态枚举 `NeutralState`（`0=Unknown, 1=Ready, 2=Enabled, 3=QuickStop, 4=Fault`），内置 `CiA402Safety`、`DmSafety`、`UnitreeImSafety`、`BoardSafety`、`BoardChassisSafety` 及工厂 |
 | `serial_master/` | `unistackbot_serial` | RS-485 / 串口轮询主站（工厂键 `serial`），含帧同步 `Framer` 与完整离线仿真单测 |

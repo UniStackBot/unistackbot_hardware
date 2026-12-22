@@ -409,9 +409,9 @@ void testFactoryAndInterface()
 	}
 	ProtocolCore & p = *core; // 全程只握基类指针
 
-	// framespec 经接口
-	const auto spec = p.framespec();
-	check(spec.header0 == 0xFC && spec.header1 == 0xEE && spec.frame_len == 26 && spec.crc_offset == 22 && spec.crc_cover_offset == 2 && spec.crc_cover_len == 20, "poly framespec");
+	// frameSpec 经接口
+	const auto spec = p.frameSpec();
+	check(spec.header0 == 0xFC && spec.header1 == 0xEE && spec.frame_len == 26 && spec.crc_offset == 22 && spec.crc_cover_offset == 2 && spec.crc_cover_len == 20, "poly frameSpec");
 
 	// encode 经接口, 与甲骨文再对一拍
 	MotorProtocol oracle;

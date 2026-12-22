@@ -43,7 +43,7 @@
 ```
 encode(cmd, ratio) → bytes          # 纯函数, ratio 是入参不是常量 (厂商 demo 硬编码 38/3 的教训)
 decode(bytes, ratio) → feedback     # 纯函数
-framespec() → FrameSpec
+frameSpec() → FrameSpec
 capabilities() → 位图               # HAS_HW_WATCHDOG / HAS_BROADCAST / FIXED_LEN / ...
 map_state(raw) → 中立词汇            # READY/ENABLED/QUICK_STOP/FAULT
 special(cmd)                        # clear/reset/广播等协议特有操作
@@ -175,7 +175,7 @@ position 档 = "位置模式的 MIT 实现"，与 mujoco 链 kp 位置执行器*
 2. **使能即锁定**（点火顺序关键）：mode 0→1 切 FOC 后到首条命令之间输出零力矩，
    重力下掉臂（厂商 demo 的 enable 就是这么写的，反例）。我们的 on_activate 序列：
    先读当前位姿 → 随使能发 pos_des=实测位姿 + kp——使能瞬间即锁定，无零力矩窗口。
-3. **广播急停**：ID15 stop 一帧全体停机，quick_stop 原子旗每拍直查（同形态 B 急停旁路）。
+3. **广播急停**：ID15 stop 一帧全体停机，quickStop 原子旗每拍直查（同形态 B 急停旁路）。
 4. **write() 防线同型照抄**（sim_control 预演的形态）：NaN 门→限位 clamp→步长饱和 + 故障计数器。
 5. **看门狗链**：非RT 被 CM 盯（StaleWatch）、CM 被总线循环盯（cmd 陈旧→广播停）、
    总线循环被链路兜底（1s 固件看门狗）——整链无无人监视的生产者。

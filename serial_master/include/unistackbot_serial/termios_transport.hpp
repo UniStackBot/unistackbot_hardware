@@ -19,7 +19,20 @@ namespace unistackbot_serial
 
 class TermiosTransport final : public IoTransport
 {
+private:
+	class OpenToken
+	{
+		friend class TermiosTransport;
+		OpenToken()
+		{
+		}
+	};
+
 public:
+	explicit TermiosTransport(OpenToken)
+	{
+	}
+
 	// 打开并配置串口; 失败置 err 并返回 nullptr (显式错误流, 零异常)
 	[[nodiscard]] static std::unique_ptr<TermiosTransport> open(const std::string & device, int baudrate, std::string & err);
 
@@ -27,11 +40,10 @@ public:
 
 	ssize_t read(std::uint8_t * buf, std::size_t cap) override;
 	ssize_t write(const std::uint8_t * buf, std::size_t n) override;
-	[[nodiscard]] std::size_t bytes_available() const override;
+	[[nodiscard]] std::size_t bytesAvailable() const override;
 	void close() override;
 
 private:
-	TermiosTransport() = default;
 	int fd_ = -1;
 };
 

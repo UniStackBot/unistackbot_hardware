@@ -4,7 +4,7 @@
  * FakeTransport + FakeMotor (假从站: 解析 20B 命令帧 → 维护内部位姿 → 产 26B 反馈帧)。
  * 覆盖:
  *   ①安全怠速: start 后未发命令 → 线上全是停机帧+看门狗位
- *   ②命令往返: publish_cmd 位置 → 假电机收到 run 模式+位置 → 反馈位姿回读一致
+ *   ②命令往返: publishCommand 位置 → 假电机收到 run 模式+位置 → 反馈位姿回读一致
  *   ③状态翻译: 使能→ENABLED; 假电机报错→FAULT
  *   ④断流陈旧: 丢全部应答 → 节点态 Unknown (kStaleCycles 后)
  *   ④b/④c 坏帧拒收计数 + 分片应答跨拍拼接 (corrupt/fragment 旋钮)
@@ -12,7 +12,7 @@
  *   ⑥追帧跳过遥测: 正常=0
  *   ⑦工厂注册: registerToMasterFactory 后 createMaster("serial") 可用
  *   ⑧tx 失败遥测: FlakyWriteTransport 写失败注入 → 计数 + 恢复
- *   ⑨重启: stop 释放 transport → 二次 start → quick_stop 闩锁已复位
+ *   ⑨重启: stop 释放 transport → 二次 start → quickStop 闩锁已复位
  *
  * 编译运行 (零 ROS):
  *   cd unistackbot_hardware/serial_master/test
@@ -30,6 +30,7 @@
 #include "unistackbot_protocol/unitree_im_core.hpp"
 #include "unistackbot_serial/fake_transport.hpp"
 #include "unistackbot_serial/serial_master.hpp"
+#include "unistackbot_serial/termios_transport.hpp"
 #include "unistackbot_statemachine/node_safety_factory.hpp"
 
 #include <cmath>
@@ -187,7 +188,7 @@ void testPtyFreshness()
 	{
 		using unistackbot_bus::TimingMode;
 		auto unsupported = cfg;
-		check(master.timing_capabilities().supports(TimingMode::kDetached), "detached capability");
+		check(master.timingCapabilities().supports(TimingMode::kDetached), "detached capability");
 		for (auto mode : {TimingMode::kTimeGrid, TimingMode::kPhaseLock, TimingMode::kHardwarePaced})
 		{
 			unsupported.timing_mode = mode;
@@ -204,16 +205,17 @@ void testPtyFreshness()
 	node.max_kp = 15;
 	cfg.command_timeout_s = .08;
 	check(master.start(cfg), "PTY start");
-	master.publish_cmd(CmdFrame(1));
+	master.publishCommand(CmdFrame(1));
 	StateFrame frame(1);
 	auto sample = [&](int ms)
 	{
 		std::this_thread::sleep_for(std::chrono::milliseconds(ms));
-		check(master.take_state(frame), "PTY snapshot published");
+		check(master.takeState(frame), "PTY snapshot published");
 		return frame.front();
 	};
 	auto first = sample(40);
 	check(!first.valid && !first.stamp_ns, "PTY before first RX");
+	check(first.state == NeutralState::kUnknown && master.state() == NeutralState::kUnknown, "P0-2 PTY no feedback stays Unknown");
 	FakeMotor motor;
 	std::uint8_t cmd[20]{};
 	std::uint8_t response[26]{};
@@ -251,28 +253,28 @@ void testPtyFreshness()
 		check(received && ((cmd[2] >> 4) & 7) == 1, "PTY run frames");
 		return fields;
 	};
-	master.publish_cmd(live);
+	master.publishCommand(live);
 	sample(30);
 	const auto active = wire();
 	const auto active_gain = gains();
 	check((active >> 16) && (active & 65535), "PTY live velocity/torque");
-	const auto misses = master.timing_stats().deadline_misses;
+	const auto misses = master.timingStats().deadline_misses;
 	sample(110);
-	check(wire() == 0 && master.timing_stats().deadline_misses > misses, "PTY deadline zero velocity/torque");
+	check(wire() == 0 && master.timingStats().deadline_misses > misses, "PTY deadline zero velocity/torque");
 	const auto safe_gain = gains();
 	check((active_gain & 65535) && (active_gain >> 16) && (active_gain & 65535) < (safe_gain & 65535) && (active_gain >> 16) < (safe_gain >> 16), "PTY gain codes");
 	for (double x : {-1., 6.})
 	{
 		live[0].kd = x;
-		master.publish_cmd(live);
+		master.publishCommand(live);
 		sample(30);
 		check(wire() == 0 && gains() == safe_gain, "PTY invalid gain hold");
 	}
 	live[0].kd = 1;
-	master.publish_cmd(live);
+	master.publishCommand(live);
 	sample(30);
 	check(wire() == active && gains() == active_gain, "PTY fresh command resumes");
-	const auto stats = master.timing_stats();
+	const auto stats = master.timingStats();
 	check(stats.tx_cycles && stats.cmd_wait_count && stats.repeated_cmd_cycles, "PTY timing snapshot");
 	master.stop();
 	close(fd);
@@ -303,9 +305,9 @@ public:
 		return inner_->write(buf, n);
 	}
 
-	[[nodiscard]] std::size_t bytes_available() const override
+	[[nodiscard]] std::size_t bytesAvailable() const override
 	{
-		return inner_->bytes_available();
+		return inner_->bytesAvailable();
 	}
 
 	void close() override
@@ -327,6 +329,8 @@ int main(int argc, char ** argv)
 	check(from_factory != nullptr, "factory creates serial");
 	check(unistackbot_serial::registerToMasterFactory() == false, "duplicate register rejected");
 
+	std::string transport_error;
+	check(!unistackbot_serial::TermiosTransport::open("/dev/null", 115200, transport_error) && !transport_error.empty(), "P0-1 non-tty open rejects with diagnostics");
 	testPtyFreshness();
 	if (argc == 2 && std::strcmp(argv[1], "--pty-only") == 0)
 	{
@@ -349,7 +353,7 @@ int main(int argc, char ** argv)
 		});
 	auto closed = fake->closeSignal();
 	FakeTransport * fake_raw = fake.get();
-	m->attach_transport(std::move(fake));
+	m->attachTransport(std::move(fake));
 
 	// 组合根注入 (协议+翻译器从工厂创建后注入, 总线不自己创建依赖)
 
@@ -372,9 +376,9 @@ int main(int argc, char ** argv)
 	cmd[1].position = -0.5;
 	cmd[1].kp = 10.0;
 	cmd[1].watchdog_enable = true;
-	m->publish_cmd(cmd);
+	m->publishCommand(cmd);
 	std::this_thread::sleep_for(std::chrono::milliseconds(80));
-	const auto timing = m->timing_stats();
+	const auto timing = m->timingStats();
 	check(
 		timing.tx_cycles > 1 && timing.period_target_ns && timing.period_min_ns && timing.period_p99_ns <= timing.period_max_ns && timing.cmd_wait_count &&
 			timing.cmd_wait_min_ns <= timing.cmd_wait_p99_ns && timing.cmd_wait_p99_ns <= timing.cmd_wait_max_ns && timing.repeated_cmd_cycles,
@@ -389,14 +393,14 @@ int main(int argc, char ** argv)
 	for (int i = 0; i < 20 && !got; ++i)
 	{
 		std::this_thread::sleep_for(std::chrono::milliseconds(10));
-		got = m->take_state(st);
+		got = m->takeState(st);
 	}
-	check(got, "take_state got live snapshot");
+	check(got, "takeState got live snapshot");
 	if (got)
 	{
 		check(st[0].state == NeutralState::kEnabled, "node A ENABLED");
-		check(st[0].fb.node_id == kNodeA, "node A id matched");
-		check(std::fabs(st[0].fb.position - 1.234) < 1e-3, "state position A");
+		check(st[0].feedback.node_id == kNodeA, "node A id matched");
+		check(std::fabs(st[0].feedback.position - 1.234) < 1e-3, "state position A");
 	}
 	check(m->state() == NeutralState::kEnabled, "segment worst-of = ENABLED");
 
@@ -407,10 +411,12 @@ int main(int argc, char ** argv)
 	motor->error_bits = 0; // 灭源头 (FAULT 仍粘住)
 	std::this_thread::sleep_for(std::chrono::milliseconds(40));
 	check(m->state() == NeutralState::kFault, "FAULT sticky after source cleared");
-	m->fault_clear(); // 总线出口: 全节点清故障请求
+	m->clearFault(); // 总线出口: 全节点清故障请求
 	std::this_thread::sleep_for(std::chrono::milliseconds(80));
-	// 握手成立 = 不再粘 FAULT: 清帧后经 READY (瞬态), 上一命令流仍 kRun → 回 ENABLED
-	check(m->state() == NeutralState::kEnabled, "fault_clear handshake recovers");
+	check(motor->last_mode[kNodeA] == 0, "P0-3 PTY family clearFault does not replay cached target");
+	m->publishCommand(cmd);
+	std::this_thread::sleep_for(std::chrono::milliseconds(80));
+	check(m->state() == NeutralState::kEnabled, "clearFault handshake recovers");
 
 	// ④ 断流陈旧: 丢全部应答 → Unknown (stale_cycles=30 拍 @250Hz ≈ 120ms)
 	fake_raw->set_drop_responses(1000000);
@@ -432,10 +438,21 @@ int main(int argc, char ** argv)
 	std::this_thread::sleep_for(std::chrono::milliseconds(80));
 	check(m->state() == NeutralState::kEnabled, "fragmented response stitched");
 
-	// ⑤ quick_stop: 线上变停机帧
-	m->quick_stop();
+	// ⑤ quickStop: 线上变停机帧
+	m->quickStop();
 	std::this_thread::sleep_for(std::chrono::milliseconds(60));
-	check(motor->last_mode[kNodeA] == 0, "quick_stop -> stop frames on wire");
+	check(motor->last_mode[kNodeA] == 0, "quickStop -> stop frames on wire");
+	m->enable(kNodeA);
+	m->publishCommand(cmd);
+	std::this_thread::sleep_for(std::chrono::milliseconds(40));
+	check(motor->last_mode[kNodeA] == 0, "P0-3 serial enable and publish cannot release quickStop");
+	m->clearFault();
+	std::this_thread::sleep_for(std::chrono::milliseconds(60));
+	check(motor->last_mode[kNodeA] == 0, "P0-3 serial clearFault does not replay stopped command");
+	m->publishCommand(cmd);
+	std::this_thread::sleep_for(std::chrono::milliseconds(40));
+	check(motor->last_mode[kNodeA] == 1, "P0-3 serial resumes only on new publishCommand");
+	m->quickStop();
 
 	// ⑥ 追帧遥测: 正常测试全程 skip 应很少 (测试机非 RT 环境, 只断不为爆炸值)
 	const auto tl = m->telemetry();
@@ -457,7 +474,7 @@ int main(int argc, char ** argv)
 	auto flaky = std::make_unique<FlakyWriteTransport>(std::move(fake2));
 	FlakyWriteTransport * flaky_raw = flaky.get();
 	SerialMaster m2;
-	m2.attach_transport(std::move(flaky));
+	m2.attachTransport(std::move(flaky));
 	check(m2.start(makeCfg()), "start with flaky transport");
 	std::this_thread::sleep_for(std::chrono::milliseconds(80));
 	flaky_raw->fail_next_writes = 5;
@@ -467,7 +484,7 @@ int main(int argc, char ** argv)
 	check(tl2.tx_frames > tl2.tx_failed, "tx resumed after failures");
 	m2.stop();
 
-	// ⑨ 重启: stop 释放 transport、start 复位 quick_stop 闩锁与泵态
+	// ⑨ 重启: stop 释放 transport、start 复位 quickStop 闩锁与泵态
 	auto motor3 = std::make_shared<FakeMotor>();
 	auto fake3 = std::make_unique<FakeTransport>(
 		[motor3](const std::uint8_t * in, std::size_t n, std::uint8_t * out)
@@ -475,7 +492,7 @@ int main(int argc, char ** argv)
 			return motor3->respond(in, n, out);
 		});
 	auto closed3 = fake3->closeSignal();
-	m->attach_transport(std::move(fake3));
+	m->attachTransport(std::move(fake3));
 	check(m->start(makeCfg()), "restart after stop");
 	check(m->running(), "restart running");
 	std::this_thread::sleep_for(std::chrono::milliseconds(80));
@@ -486,9 +503,9 @@ int main(int argc, char ** argv)
 	run_cmd[0].kp = 10.0;
 	run_cmd[0].watchdog_enable = true;
 	run_cmd[1] = run_cmd[0];
-	m->publish_cmd(run_cmd);
+	m->publishCommand(run_cmd);
 	std::this_thread::sleep_for(std::chrono::milliseconds(80));
-	check(motor3->last_mode[kNodeA] == 1, "quick_stop latch cleared on restart");
+	check(motor3->last_mode[kNodeA] == 1, "quickStop latch cleared on restart");
 	check(m->state() == NeutralState::kEnabled, "state after restart");
 	m->stop();
 	check(closed3->load(), "second stop closes transport");
@@ -500,7 +517,7 @@ int main(int argc, char ** argv)
 		auto * mm = dynamic_cast<SerialMaster *>(mk.get());
 		check(mm != nullptr, "组合模型 master 创建");
 		auto mot2 = std::make_shared<FakeMotor>();
-		mm->attach_transport(std::make_unique<FakeTransport>(
+		mm->attachTransport(std::make_unique<FakeTransport>(
 			[mot2](const std::uint8_t * in, std::size_t n, std::uint8_t * out)
 			{
 				return mot2->respond(in, n, out);
@@ -543,7 +560,7 @@ int main(int argc, char ** argv)
 		// 宇树段级简写回归: 原形态仍可 start
 		auto mk3 = unistackbot_bus::createMaster("serial");
 		auto * m3 = dynamic_cast<SerialMaster *>(mk3.get());
-		m3->attach_transport(std::make_unique<FakeTransport>(
+		m3->attachTransport(std::make_unique<FakeTransport>(
 			[mot2](const std::uint8_t * in, std::size_t n, std::uint8_t * out)
 			{
 				return mot2->respond(in, n, out);
@@ -558,15 +575,15 @@ int main(int argc, char ** argv)
 		auto mk2 = unistackbot_bus::createMaster("serial");
 		auto * mi = dynamic_cast<SerialMaster *>(mk2.get());
 		auto mot3 = std::make_shared<FakeMotor>();
-		mi->attach_transport(std::make_unique<FakeTransport>(
+		mi->attachTransport(std::make_unique<FakeTransport>(
 			[mot3](const std::uint8_t * in, std::size_t n, std::uint8_t * out)
 			{
 				return mot3->respond(in, n, out);
 			}));
 		check(mi->start(makeCfg()), "意图测试 start");
-		std::this_thread::sleep_for(std::chrono::milliseconds(60)); // idle 期: disable_command 帧 (宇树=kStop)
+		std::this_thread::sleep_for(std::chrono::milliseconds(60)); // idle 期: disableCommand 帧 (宇树=kStop)
 		check(mot3->last_mode[kNodeA] == 0 && mot3->last_watchdog[kNodeA], "idle=协议安全形态 (kStop+wd, 零行为变化)");
-		mi->enable(kNodeA); // 显式意图: 泵→request_enable→enable_command (宇树=锚定 kRun)
+		mi->enable(kNodeA); // 显式意图: 泵→requestEnable→enableCommand (宇树=锚定 kRun)
 		std::this_thread::sleep_for(std::chrono::milliseconds(60));
 		// 宇树请求生命周期: 反馈 mode=kRun 即自清 → 握手帧只发一拍, 之后回数据流
 		// (idle) 覆盖 last_mode —— 断言用粘性标志 (握手发生过)
@@ -585,7 +602,7 @@ int main(int argc, char ** argv)
 		auto mk4 = unistackbot_bus::createMaster("serial");
 		auto * mq = dynamic_cast<SerialMaster *>(mk4.get());
 		auto mot4 = std::make_shared<FakeMotor>();
-		mq->attach_transport(std::make_unique<FakeTransport>(
+		mq->attachTransport(std::make_unique<FakeTransport>(
 			[mot4](const std::uint8_t * in, std::size_t n, std::uint8_t * out)
 			{
 				return mot4->respond(in, n, out);
@@ -593,17 +610,17 @@ int main(int argc, char ** argv)
 		check(mq->start(makeCfg()), "二轮 start");
 		std::this_thread::sleep_for(std::chrono::milliseconds(50)); // kReady
 		mq->enable(kNodeA);                                         // 意图挂起
-		mq->quick_stop();                                           // e-stop 压制
+		mq->quickStop();                                            // e-stop 压制
 		std::this_thread::sleep_for(std::chrono::milliseconds(60));
 		check(!mot4->ever_run[kNodeA], "急停期间挂起 enable 不上链 (急停压意图)");
 		mq->stop();
 	}
-	// ---- ⑪ 二轮审查: FAULT 期 enable 意图失效 (fault_clear 回 READY 不自动复电) ----
+	// ---- ⑪ 二轮审查: FAULT 期 enable 意图失效 (clearFault 回 READY 不自动复电) ----
 	{
 		auto mk5 = unistackbot_bus::createMaster("serial");
 		auto * mf = dynamic_cast<SerialMaster *>(mk5.get());
 		auto mot5 = std::make_shared<FakeMotor>();
-		mf->attach_transport(std::make_unique<FakeTransport>(
+		mf->attachTransport(std::make_unique<FakeTransport>(
 			[mot5](const std::uint8_t * in, std::size_t n, std::uint8_t * out)
 			{
 				return mot5->respond(in, n, out);
@@ -615,7 +632,7 @@ int main(int argc, char ** argv)
 		mf->enable(kNodeA); // FAULT 期点击 (意图将被失效)
 		std::this_thread::sleep_for(std::chrono::milliseconds(40));
 		mot5->error_bits = 0; // 故障源消除
-		mf->fault_clear();    // 0xFB → err=0 → confirm → kReady
+		mf->clearFault();     // 0xFB → err=0 → confirm → kReady
 		std::this_thread::sleep_for(std::chrono::milliseconds(80));
 		check(!mot5->ever_run[kNodeA], "FAULT 期 enable 意图已失效 — 回 READY 不自动复电");
 		mf->stop();
@@ -629,7 +646,7 @@ int main(int argc, char ** argv)
 		auto mk6 = unistackbot_bus::createMaster("serial");
 		auto * md = dynamic_cast<SerialMaster *>(mk6.get());
 		auto mot6 = std::make_shared<FakeMotor>();
-		md->attach_transport(std::make_unique<FakeTransport>(
+		md->attachTransport(std::make_unique<FakeTransport>(
 			[mot6](const std::uint8_t * in, std::size_t n, std::uint8_t * out)
 			{
 				return mot6->respond(in, n, out);
@@ -649,14 +666,14 @@ int main(int argc, char ** argv)
 			bigcmd[k].position = 0.1 * static_cast<double>(k);
 			bigcmd[k].kp = 10.0;
 		}
-		md->publish_cmd(bigcmd);
+		md->publishCommand(bigcmd);
 		std::this_thread::sleep_for(std::chrono::milliseconds(80));
 		StateFrame snap(kTop);
 		bool got = false;
 		for (int i = 0; i < 20 && !got; ++i)
 		{
 			std::this_thread::sleep_for(std::chrono::milliseconds(10));
-			got = md->take_state(snap);
+			got = md->takeState(snap);
 		}
 		check(got && snap.size() == kTop, "14 节点状态快照");
 		md->stop();

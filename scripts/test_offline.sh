@@ -18,7 +18,11 @@ for src in "$root"/{protocol,statemachine,bus,serial_master}/test/test_*.cpp \
            "$root"/udp_board_master/test/test_{rtt,udp_master_v2}.cpp; do
   name=$(basename "$src" .cpp)
   echo "== $name =="
-  g++ "${flags[@]}" "$src" ./*.o "${libs[@]}" -o "$name"
+  extra=()
+  if [[ $name == test_termios_fd ]]; then
+    extra=("$root/serial_master/src/termios_transport.cpp" -Wl,--wrap=ioctl,--wrap=close)
+  fi
+  g++ "${flags[@]}" "$src" ./*.o "${extra[@]}" "${libs[@]}" -o "$name"
   # Keep runtime diagnostics with the test output, separate from compiler stderr.
   if [[ $name == test_hardware_config ]]; then
     "./$name" "$prefix/share/unistackbot_bus/config/robots" 2>&1

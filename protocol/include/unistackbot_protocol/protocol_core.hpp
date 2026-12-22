@@ -95,15 +95,15 @@ public:
 	// ratio 语义声明 (2026-10-21 审查 P1): start 期 fail-fast 校验用——配置错误的
 	// 减速比此前静默死节点 (encode 每帧拒收, 无诊断)。unitree: 任意 >0 (转子↔输出
 	// 换算); dm_motor: 恒等 1.0 (减速比内含于量程, 非 1 = 配置错误)。
-	[[nodiscard]] virtual bool ratio_valid(double ratio) const = 0;
+	[[nodiscard]] virtual bool isRatioValid(double ratio) const = 0;
 
 	// 节点 id 域自声明 (2026-10-21 二轮审查: 宇树 4bit id 域 (≤14, 15=广播) 曾以
 	// 硬编码检查泄漏进串口主站通用校验——协议知识进协议)。unitree=≤14;
 	// dm=CAN 11bit 全域 (≤0x7FF)。
-	[[nodiscard]] virtual bool id_valid(std::uint8_t node_id) const = 0;
+	[[nodiscard]] virtual bool isNodeIdValid(std::uint8_t node_id) const = 0;
 
 	// Framer 要的元数据 (RX 反馈帧)
-	[[nodiscard]] virtual FrameSpec framespec() const = 0;
+	[[nodiscard]] virtual FrameSpec frameSpec() const = 0;
 
 	// 控制面: 命令 → 帧。返回写入字节数; buf 不足 / ratio 非法 / 任一值非有限 → 0。
 	// **encode 返回 0 = 本拍无帧可发, 主站跳过该节点发送** (2026-10-21 契约) ——

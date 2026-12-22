@@ -243,7 +243,7 @@ DmMotorCore::DmMotorCore(dm_motor::DmMotorType type) : type_(type)
 {
 }
 
-FrameSpec DmMotorCore::framespec() const
+FrameSpec DmMotorCore::frameSpec() const
 {
 	// CAN 协议无帧头/CRC (寻址住 CAN ID, 校验住链路层) —— Framer 概念不适用,
 	// 仅报帧长 (SerialMaster 之外的 CAN 主站不经 Framer)

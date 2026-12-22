@@ -27,10 +27,10 @@
 // **落后追帧纪律**: 逾期超一个时隙即跳到未来期限, 绝不补发 (FIFO 同优先级不轮转教训)。
 // **命令年龄 1-2 拍**: 不等本拍响应 (盲发), SpscExchangeBuffer 取最新。
 // 安全默认: start 后未 publish 过命令 = 持续发停机帧+看门狗位 (安全怠速)。
-// 生命周期: stop() 释放 transport、start() 复位循环态与 quick_stop 闩锁 —— 可重启。
+// 生命周期: stop() 释放 transport、start() 复位循环态与 quickStop 闩锁 —— 可重启。
 //
 // 交换: NodeCommand/NodeSnapshot 载荷经 SpscExchangeBuffer (装配期定容槽所有权交接, 零锁零等待零分配)。
-// 慢通道: read_param/write_param 返回 kUnsupported (unitree 纯周期帧协议无此能力)。
+// 慢通道: readParameter/writeParameter 返回 kUnsupported (unitree 纯周期帧协议无此能力)。
 
 namespace unistackbot_serial
 {
@@ -54,30 +54,30 @@ public:
 
 	// 装配期注入 (组合根在 start() 之前调用)。安全状态机不经注入——总线内部组件,
 	// start 期按 cfg.statemachine 名经工厂自建 per-node 实例。
-	void attach_transport(std::unique_ptr<IoTransport> io);
+	void attachTransport(std::unique_ptr<IoTransport> io);
 
 	[[nodiscard]] bool start(const unistackbot_bus::MasterConfig & cfg) override;
 	void stop() override;
-	void publish_cmd(const unistackbot_protocol::NodeCommand * cmds, std::size_t n) override;
-	using MasterBase::publish_cmd; // vector 便利重载不因 override 遮蔽
-	[[nodiscard]] bool take_state(std::vector<unistackbot_bus::NodeSnapshot> & out) override;
-	void quick_stop() override;
+	void publishCommand(const unistackbot_protocol::NodeCommand * cmds, std::size_t n) override;
+	using MasterBase::publishCommand; // vector 便利重载不因 override 遮蔽
+	[[nodiscard]] bool takeState(std::vector<unistackbot_bus::NodeSnapshot> & out) override;
+	void quickStop() override;
 	void enable(std::uint8_t node_id) override;
 	void disable(std::uint8_t node_id) override;
-	void fault_clear() override; // 清故障闩锁 (全节点; 全清后自熄, 见 cpp)
+	void clearFault() override; // 清故障闩锁 (全节点; 全清后自熄, 见 cpp)
 	[[nodiscard]] unistackbot_statemachine::NeutralState state() const override;
-	[[nodiscard]] unistackbot_bus::ParamStatus read_param(std::uint8_t, std::uint32_t, std::uint64_t &, int) override
+	[[nodiscard]] unistackbot_bus::ParamStatus readParameter(std::uint8_t, std::uint32_t, std::uint64_t &, int) override
 	{
 		return unistackbot_bus::ParamStatus::kUnsupported;
 	}
-	[[nodiscard]] unistackbot_bus::ParamStatus write_param(std::uint8_t, std::uint32_t, std::uint64_t, int) override
+	[[nodiscard]] unistackbot_bus::ParamStatus writeParameter(std::uint8_t, std::uint32_t, std::uint64_t, int) override
 	{
 		return unistackbot_bus::ParamStatus::kUnsupported;
 	}
 
 	// 单节点安全状态机 (外部只读访问; 使能/断使能/清故障经 request_* 方法触发,
 	// 总线线程在下一拍消费请求并生成安全命令)
-	[[nodiscard]] const unistackbot_statemachine::NodeSafety & node_safety(std::size_t index) const;
+	[[nodiscard]] const unistackbot_statemachine::NodeSafety & nodeSafety(std::size_t index) const;
 
 	[[nodiscard]] Telemetry telemetry() const
 	{
@@ -95,7 +95,7 @@ public:
 		return running_.load();
 	}
 
-	[[nodiscard]] unistackbot_bus::BusTimingStats timing_stats() const override
+	[[nodiscard]] unistackbot_bus::BusTimingStats timingStats() const override
 	{
 		return timing_.snapshot();
 	}

@@ -8,16 +8,18 @@
  *   [6] R11 收包: 合法→陌生源 / 短包 / 超长 / 错id / 畸形→合法 / 全拒绝 六组——
  *       快照与 rx 计数只来自完整校验通过的数据报
  *   [7] R3 停止/恢复: 软停保持 (锚定实测位, 不吃新目标) / 单节点 enable 不解锁 /
- *       publish_cmd 不解锁 / fault_clear 事务解锁 / 解锁后旧目标作废 (须新 publish)
+ *       publishCommand 不解锁 / clearFault 事务解锁 / 解锁后旧目标作废 (须新 publish)
  *   [8] R5 清故障事务: 0x7E 持续且 error=0 清不掉; 干净复位路径可完成
  *   [9] R4 bus4 正向链: 配置模式字 + BoardChassisSafety (kReady 永不 kEnabled,
  *       使能授权=模式确认证据) → 升降命令正向运动
- *   [10] R2 快照契约: valid/stamp 携带; 失鲜 valid=false 历史值保留; take_state
+ *   [10] R2 快照契约: valid/stamp 携带; 失鲜 valid=false 历史值保留; takeState
  *       重读同一快照 false
- *   [11] R6 并发: 意图邮箱 + 单写者 (hammer 线程并发 enable/disable/quick_stop/
- *       fault_clear/state/diag, 泵运转中; TSan 构建复跑见 run 脚本)
+ *   [11] R6 并发: 意图邮箱 + 单写者 (hammer 线程并发 enable/disable/quickStop/
+ *       clearFault/state/diagnostics, 泵运转中; TSan 构建复跑见 run 脚本)
  */
 #include "unistackbot_protocol/board_protocol.hpp"
+#include "unistackbot_udp_board/board_assembly.hpp"
+#include "unistackbot_udp_board/pump_deadline.hpp"
 #include "unistackbot_udp_board/udp_master.hpp"
 
 #include <atomic>
@@ -69,6 +71,7 @@ struct Responder
 		std::uint8_t bus0_word = 0;
 		std::uint8_t bus4_word = 0;
 		int arm0_enable = 0;
+		int arm1_enable = 0;
 		int arm0_tar = 0;
 		int arm0_vel = 0;
 		int arm0_tor = 0;
@@ -116,6 +119,7 @@ struct Responder
 				snap.bus0_word = cmd.bus[0].ctrl_word;
 				snap.bus4_word = cmd.bus_chassis.ctrl_word;
 				snap.arm0_enable = cmd.bus[0].motor[0].enable;
+				snap.arm1_enable = cmd.bus[0].motor[1].enable;
 				snap.arm0_tar = cmd.bus[0].motor[0].tar_pos;
 				snap.arm0_tor = cmd.bus[0].motor[0].tar_tor;
 				snap.arm0_vel = cmd.bus[0].motor[0].tar_vel;
@@ -196,6 +200,8 @@ static unistackbot_bus::MasterConfig baseCfg()
 	cfg.board_ctrl_word[3] = 0x00; // bus4 模式待现场 → 永不确认 (主实例)
 	unistackbot_bus::NodeSpec a;
 	unistackbot_bus::NodeSpec c;
+	a.id = 0;
+	c.id = 1;
 	a.statemachine = "udp_board";
 	c.statemachine = "udp_board_chassis";
 	cfg.nodes = {a, c};
@@ -222,7 +228,7 @@ int main()
 	{
 		using unistackbot_bus::TimingMode;
 		auto unsupported = baseCfg();
-		check(master.timing_capabilities().supports(TimingMode::kDetached), "detached capability");
+		check(master.timingCapabilities().supports(TimingMode::kDetached), "detached capability");
 		for (auto mode : {TimingMode::kTimeGrid, TimingMode::kPhaseLock, TimingMode::kHardwarePaced})
 		{
 			unsupported.timing_mode = mode;
@@ -236,14 +242,14 @@ int main()
 		NodeCommand cmds[2];
 		cmds[0] = {NodeMode::kRun, true, 0, 0.0, 0.4, 0, 0}; // 0.4 rad → raw 1000 (0.4/0.0004 精确, 探针自证)
 		cmds[1] = {NodeMode::kRun, true, 0, 0.0, 0.3, 0, 0};
-		master.publish_cmd(cmds, 2);
+		master.publishCommand(cmds, 2);
 		msleep(150);
-		const auto timing = master.timing_stats();
+		const auto timing = master.timingStats();
 		check(
 			timing.tx_cycles > 1 && timing.period_target_ns && timing.period_min_ns && timing.period_p99_ns <= timing.period_max_ns && timing.cmd_wait_count &&
 				timing.cmd_wait_min_ns <= timing.cmd_wait_p99_ns && timing.cmd_wait_p99_ns <= timing.cmd_wait_max_ns && timing.repeated_cmd_cycles,
 			"TX period, new command latency and repeated cycles");
-		auto d = master.diag();
+		auto d = master.diagnostics();
 		check(d.confirmed[0], "bus0 (PCL) 模式已确认 (status 回显, 全部在册槽)");
 		check(!d.confirmed[3] && d.word[3] == 0x00, "bus4 word=0x00 永不确认 (待现场)");
 		check(d.rx_frames > 0, "合格反馈帧在推进 (rx>0)");
@@ -259,15 +265,15 @@ int main()
 		NodeCommand live[2]{};
 		live[0] = {NodeMode::kRun, true, 1., .25, .4, 0, 0};
 		live[1] = {NodeMode::kRun, true, 0, 0., .3, 0, 0};
-		master.publish_cmd(live, 2);
+		master.publishCommand(live, 2);
 		msleep(60);
 		const auto active = resp.last();
 		check(active.arm0_vel && active.arm0_tor, "UDP live velocity/torque");
-		const auto misses = master.timing_stats().deadline_misses;
+		const auto misses = master.timingStats().deadline_misses;
 		msleep(200);
 		const auto held = resp.last();
-		check(held.arm0_enable && held.arm0_tar == active.arm0_tar && !held.arm0_vel && !held.arm0_tor && master.timing_stats().deadline_misses > misses, "UDP deadline hold");
-		master.publish_cmd(live, 2);
+		check(held.arm0_enable && held.arm0_tar == active.arm0_tar && !held.arm0_vel && !held.arm0_tor && master.timingStats().deadline_misses > misses, "UDP deadline hold");
+		master.publishCommand(live, 2);
 		msleep(40);
 		const auto resumed = resp.last();
 		check(resumed.arm0_vel == active.arm0_vel && resumed.arm0_tor == active.arm0_tor, "UDP resume");
@@ -280,19 +286,19 @@ int main()
 		check(s.lift_enable == 0 && s.lift_tar == 0, "bus4 未确认: lift kRun 仍门控");
 	}
 
-	printf("[3] 停止锁存不被 publish_cmd/单节点 enable 清除 (§12.3+R3)\n");
+	printf("[3] 停止锁存不被 publishCommand/单节点 enable 清除 (§12.3+R3)\n");
 	{
-		master.quick_stop();
+		master.quickStop();
 		msleep(60);
-		check(master.diag().stop_latched, "quick_stop → 停止锁存 (diag 可见)");
+		check(master.diagnostics().stop_latched, "quickStop → 停止锁存 (diagnostics 可见)");
 		auto s0 = resp.last();
 		check(s0.arm0_tar > 900 && s0.arm0_tar < 1100, "软停保持: 锚定实测位 (≈999±echo 再锚定漂移)");
 		NodeCommand cmds[2];
 		cmds[0] = {NodeMode::kRun, true, 0, 0.0, 0.6, 0, 0}; // 新目标 0.6
-		master.publish_cmd(cmds, 2);
+		master.publishCommand(cmds, 2);
 		master.enable(0); // R3: 单节点 enable 不清全局停止
 		msleep(80);
-		check(master.diag().stop_latched, "publish_cmd + 单节点 enable 均不清锁存");
+		check(master.diagnostics().stop_latched, "publishCommand + 单节点 enable 均不清锁存");
 		const int tar6 = static_cast<int>(static_cast<short>(0.6 / 0.0004 * 2.0)) >> 1;
 		check(resp.last().arm0_tar < 1200 && tar6 >= 1499, "锁定期新目标被忽略 (软停锚定不动)");
 	}
@@ -302,11 +308,11 @@ int main()
 		resp.mode.store(Responder::kWrongId);
 		msleep(60);
 		std::vector<unistackbot_bus::NodeSnapshot> before(2);
-		(void)master.take_state(before);
-		const std::uint64_t rx_mid = master.diag().rx_frames;
+		(void)master.takeState(before);
+		const std::uint64_t rx_mid = master.diagnostics().rx_frames;
 		const std::uint64_t tx_mid = resp.frames.load();
 		msleep(300);
-		auto d = master.diag();
+		auto d = master.diagnostics();
 		check(d.rx_frames == rx_mid, "错 id 帧: rx 计数不推进 (不刷新反馈时刻)");
 		check(!d.fresh, "反馈失鲜 (超 0.15s 窗口)");
 		check(resp.frames.load() > tx_mid, "失鲜期 TX 不断流 (板看门狗持续喂帧)");
@@ -314,34 +320,34 @@ int main()
 		check(s.arm0_enable == 1 && s.arm0_tar == 1000, "通信失效冻结 = 最后流命令保持 (1000, 不发新目标)");
 		check(s.arm0_vel == 0, "冻结帧零速 (不重发非零速度旧目标, R3)");
 		std::vector<unistackbot_bus::NodeSnapshot> st(2);
-		(void)master.take_state(st);
+		(void)master.takeState(st);
 		check(before[0].sequence && before[0].sequence == st[0].sequence && !st[0].sample_stamp_valid && !st[0].sample_stamp_ns, "UDP frozen sequence, no synthetic sample");
 		check(st[0].state == Neutral::kUnknown && !st[0].valid, "失鲜快照: state=kUnknown + valid=false (信念撤销)");
-		check(st[0].fb.position > 0.3, "失鲜历史值保留供诊断 (不冒充当前观测)");
+		check(st[0].feedback.position > 0.3, "失鲜历史值保留供诊断 (不冒充当前观测)");
 	}
 
 	printf("[5] 恢复: 合格帧回流 → 状态恢复; 事务解锁后旧目标作废\n");
 	{
 		resp.mode.store(Responder::kEcho);
 		msleep(150);
-		auto d = master.diag();
+		auto d = master.diagnostics();
 		check(d.fresh, "合格帧回流: 反馈恢复新鲜");
 		check(d.stop_latched, "锁存仍在 (恢复只走显式事务)");
 		std::vector<unistackbot_bus::NodeSnapshot> st(2);
-		(void)master.take_state(st);
+		(void)master.takeState(st);
 		check(st[0].valid && st[0].state == Neutral::kEnabled, "反馈恢复有效/kEnabled");
 		// 显式恢复事务 (无 FAULT → recovery-only: 不发复位拍)
 		const std::uint64_t tx_pre = resp.frames.load();
-		master.fault_clear();
+		master.clearFault();
 		msleep(120);
-		check(!master.diag().stop_latched, "fault_clear 事务完成 → 停止锁存解除");
+		check(!master.diagnostics().stop_latched, "clearFault 事务完成 → 停止锁存解除");
 		auto s = resp.last();
 		check(s.arm0_tar < 1200, "解锁后旧命令流作废 (idle/锚定, 不复活 0.6)");
 		(void)tx_pre;
 		// 新命令 → 恢复运动
 		NodeCommand cmds[2];
 		cmds[0] = {NodeMode::kRun, true, 0, 0.0, 0.5, 0, 0};
-		master.publish_cmd(cmds, 2);
+		master.publishCommand(cmds, 2);
 		master.enable(0);
 		msleep(120);
 		const int tar5 = static_cast<int>(static_cast<short>(0.5 / 0.0004 * 2.0)) >> 1;
@@ -353,12 +359,12 @@ int main()
 		// 组1: 合法 A → 陌生源等长 B (正确 id) → 解码必须是 A
 		NodeCommand cmds[2];
 		cmds[0] = {NodeMode::kRun, true, 0, 0.0, 0.5, 0, 0};
-		master.publish_cmd(cmds, 2);
+		master.publishCommand(cmds, 2);
 		msleep(60);
-		const std::uint64_t rx0 = master.diag().rx_frames;
+		const std::uint64_t rx0 = master.diagnostics().rx_frames;
 		std::vector<unistackbot_bus::NodeSnapshot> st(2);
-		(void)master.take_state(st);
-		const double pos_a = st[0].fb.position;
+		(void)master.takeState(st);
+		const double pos_a = st[0].feedback.position;
 		// 构造陌生源 B: 合法布局 id=0x02 但臂槽0 cur_pos 大不同
 		ResponseFrameBits rb{};
 		rb.id = kRunResponseId;
@@ -372,21 +378,21 @@ int main()
 			msleep(2);
 		}
 		msleep(80);
-		(void)master.take_state(st);
-		check(st[0].fb.position == pos_a && st[0].fb.position < 1.0, "陌生源等长包不进入快照 (位置仍为 A)");
-		check(master.diag().rx_frames > rx0, "合法帧仍在推进 (B 未顶掉 A 的解码权)");
+		(void)master.takeState(st);
+		check(st[0].feedback.position == pos_a && st[0].feedback.position < 1.0, "陌生源等长包不进入快照 (位置仍为 A)");
+		check(master.diagnostics().rx_frames > rx0, "合法帧仍在推进 (B 未顶掉 A 的解码权)");
 		// 组2: 短包
 		uint8_t short_buf[100];
 		std::memset(short_buf, 0x33, sizeof(short_buf));
-		const std::uint64_t rx_s = master.diag().rx_frames;
+		const std::uint64_t rx_s = master.diagnostics().rx_frames;
 		for (int k = 0; k < 20; ++k)
 		{
 			inj.send_to(23190, short_buf, sizeof(short_buf));
 		}
 		msleep(80);
 		std::vector<unistackbot_bus::NodeSnapshot> st2(2);
-		(void)master.take_state(st2);
-		check(st2[0].fb.position < 1.0, "短包不进入快照");
+		(void)master.takeState(st2);
+		check(st2[0].feedback.position < 1.0, "短包不进入快照");
 		// 组3: 超长包 (500B > 474: 1024B scratch 可见截断)
 		uint8_t long_buf[500];
 		std::memset(long_buf, 0, sizeof(long_buf));
@@ -396,8 +402,8 @@ int main()
 			inj.send_to(23190, long_buf, sizeof(long_buf));
 		}
 		msleep(80);
-		(void)master.take_state(st2);
-		check(st2[0].fb.position < 1.0, "超长包拒收 (474 缓冲会静默截断, 1024 可见)");
+		(void)master.takeState(st2);
+		check(st2[0].feedback.position < 1.0, "超长包拒收 (474 缓冲会静默截断, 1024 可见)");
 		// 组4: 错 id (陌生源+正确长度+错 id) — id 门
 		uint8_t bad_id[kResponseFrameSize];
 		std::memcpy(bad_id, b_bytes, sizeof(bad_id));
@@ -407,25 +413,25 @@ int main()
 			inj.send_to(23190, bad_id, sizeof(bad_id));
 		}
 		msleep(60);
-		check(master.diag().rx_frames >= rx_s, "错 id 包不推进 (来源门先拒)");
+		check(master.diagnostics().rx_frames >= rx_s, "错 id 包不推进 (来源门先拒)");
 		// 组5: 畸形→合法 (合法链不受畸形前缀影响)
 		for (int k = 0; k < 5; ++k)
 		{
 			inj.send_to(23190, short_buf, 7);
 		}
 		msleep(120);
-		(void)master.take_state(st2);
+		(void)master.takeState(st2);
 		check(st2[0].valid, "畸形包后合法帧照常解码");
 		// 组6: 全拒绝期 (静默+注入垃圾) 无假推进
 		resp.mode.store(Responder::kSilent);
 		msleep(50);
-		const std::uint64_t rx_z = master.diag().rx_frames;
+		const std::uint64_t rx_z = master.diagnostics().rx_frames;
 		for (int k = 0; k < 30; ++k)
 		{
 			inj.send_to(23190, short_buf, 55);
 		}
 		msleep(200);
-		check(master.diag().rx_frames == rx_z, "全拒绝序列: rx 零推进");
+		check(master.diagnostics().rx_frames == rx_z, "全拒绝序列: rx 零推进");
 		resp.mode.store(Responder::kEcho);
 		msleep(100);
 	}
@@ -435,7 +441,7 @@ int main()
 		resp.mode.store(Responder::kCatastrophe);
 		msleep(120);
 		check(master.state() == Neutral::kFault, "灾难位 0x7E → 全段 FAULT");
-		master.fault_clear();
+		master.clearFault();
 		msleep(150);
 		check(master.state() == Neutral::kFault, "0x7E 持续且 error=0: 清故障事务不解锁");
 		resp.mode.store(Responder::kEcho);
@@ -443,7 +449,7 @@ int main()
 		check(master.state() != Neutral::kFault, "复位后干净帧 → FAULT 解除 (事务完成)");
 		NodeCommand cmds[2];
 		cmds[0] = {NodeMode::kRun, true, 0, 0.0, 0.5, 0, 0};
-		master.publish_cmd(cmds, 2);
+		master.publishCommand(cmds, 2);
 		master.enable(0);
 		msleep(150);
 		const int tar5 = static_cast<int>(static_cast<short>(0.5 / 0.0004 * 2.0)) >> 1;
@@ -468,27 +474,27 @@ int main()
 		NodeCommand cmds[2];
 		cmds[0] = {NodeMode::kStop};
 		cmds[1] = {NodeMode::kRun, true, 0, 0.0, 0.35, 0, 0}; // lift 0.35m
-		m2.publish_cmd(cmds, 2);
+		m2.publishCommand(cmds, 2);
 		m2.enable(1); // lift 意图 (BoardChassisSafety: 干净帧消费)
 		msleep(200);
-		auto d = m2.diag();
+		auto d = m2.diagnostics();
 		check(d.confirmed[3], "bus4 模式确认 (status==word, 全部在册槽=lift)");
 		auto s = r2.last();
 		const int lift_expect = static_cast<int>(static_cast<short>(0.35 / 0.00004 * 2.0)) >> 1;
 		check(s.lift_enable == 1, "lift 使能 (正向链)");
 		check(s.lift_tar == lift_expect, "lift 0.35m → raw 位摆放 (正向运动帧)");
 		std::vector<unistackbot_bus::NodeSnapshot> st(2);
-		(void)m2.take_state(st);
+		(void)m2.takeState(st);
 		check(st[1].state == Neutral::kReady, "lift 状态 kReady (无使能位, 永不 kEnabled)");
-		check(st[1].fb.mode == NodeMode::kStop, "底盘反馈 mode=kStop (不占位宣称已使能)");
+		check(st[1].feedback.mode == NodeMode::kStop, "底盘反馈 mode=kStop (不占位宣称已使能)");
 		const double lift_fb_expect = lift_expect * 10.0 / 1000.0 / 65536.0 * (-1.0) + 0.5;
-		check(std::fabs(st[1].fb.position - lift_fb_expect) < 1e-9, "lift 反馈 = 源码公式值 (TX↔RX 非互逆, 文档化事实; 真实标定待现场)");
+		check(std::fabs(st[1].feedback.position - lift_fb_expect) < 1e-9, "lift 反馈 = 源码公式值 (TX↔RX 非互逆, 文档化事实; 真实标定待现场)");
 		m2.stop();
 		r2.run.store(false);
 		rt2.join();
 	}
 
-	printf("[9] R2 快照契约: take_state 新帧判断 + stamp 单调\n");
+	printf("[9] R2 快照契约: takeState 新帧判断 + stamp 单调\n");
 	{
 		std::vector<unistackbot_bus::NodeSnapshot> st(2);
 		bool any = false;
@@ -498,7 +504,7 @@ int main()
 		for (int k = 0; k < 20; ++k)
 		{
 			msleep(30); // @200Hz 每循环应有一份新发布
-			if (master.take_state(st))
+			if (master.takeState(st))
 			{
 				any = true;
 				if (!(st[0].valid && st[0].stamp_ns >= prev_stamp && st[0].sequence > prev_sequence))
@@ -511,8 +517,8 @@ int main()
 		}
 		check(any && monotonic, "有新帧发布; valid + stamp 单调");
 		// 同一快照重读: 连续两次 (5ms 拍窗内无新发布) → 第二次 false
-		(void)master.take_state(st);
-		const bool second = master.take_state(st);
+		(void)master.takeState(st);
+		const bool second = master.takeState(st);
 		check(!second, "重读同一快照 → 第二次 false (R2 契约)");
 	}
 
@@ -526,10 +532,10 @@ int main()
 				{
 					master.enable(0);
 					master.disable(1);
-					master.quick_stop();
-					master.fault_clear();
+					master.quickStop();
+					master.clearFault();
 					(void)master.state();
-					(void)master.diag();
+					(void)master.diagnostics();
 				}
 				stop.store(true);
 			});
@@ -537,20 +543,92 @@ int main()
 		hammer.join();
 		msleep(200);
 		// hammer 尾可能置停止锁存: 走显式恢复事务清零 (与产品恢复路径同款)
-		master.fault_clear();
+		master.clearFault();
 		msleep(150);
-		check(!master.diag().stop_latched, "hammer 后恢复事务解锁");
+		check(!master.diagnostics().stop_latched, "hammer 后恢复事务解锁");
 		// hammer 后主站仍功能正常 (并发未破坏状态)
 		NodeCommand cmds[2];
 		cmds[0] = {NodeMode::kRun, true, 0, 0.0, 0.5, 0, 0};
-		master.publish_cmd(cmds, 2);
+		master.publishCommand(cmds, 2);
 		master.enable(0);
 		msleep(150);
 		const int tar5 = static_cast<int>(static_cast<short>(0.5 / 0.0004 * 2.0)) >> 1;
 		check(resp.last().arm0_tar == tar5, "并发 hammer 后运动正常 (意图邮箱+单写者)");
 	}
 
+	{
+		std::vector<unistackbot_bus::NodeSnapshot> undersized(1);
+		check(!master.takeState(undersized) && undersized.size() == 1, "P34 UDP takeState never resizes caller storage");
+	}
+
 	master.stop();
+	{
+		std::uint64_t deadline = 100;
+		check(!unistackbot_udp_board::reanchorPumpDeadline(110, 10, deadline) && deadline == 100, "P0-5 UDP at most one cycle of lateness keeps grid");
+		check(unistackbot_udp_board::reanchorPumpDeadline(155, 10, deadline) && deadline + 10 == 165, "P0-5 UDP oversleep schedules a future tick without catchup");
+		UdpMaster invalid;
+		for (const auto * endpoint : {"999.1.1.1:2000", "127.0.0.1:70000", "127.0.0.1:abc", "127.0.0.1:2000:12x", "127.0.0.1:2000:65536"})
+		{
+			auto config = baseCfg();
+			config.endpoint = endpoint;
+			check(!invalid.start(config), "P0-5 UDP malformed endpoint rejected");
+		}
+		auto config = baseCfg();
+		config.endpoint = "127.255.255.255:23186:23190";
+		if (invalid.start(config))
+		{
+			msleep(40);
+			check(invalid.diagnostics().tx_failed > 0, "P0-5 UDP send failure is visible");
+			invalid.stop();
+		}
+		else
+		{
+			check(false, "P0-5 UDP diagnostic fixture started");
+		}
+	}
+	{
+		using namespace unistackbot_udp_board;
+		std::string error;
+		BoardAssembly board;
+		for (const auto * words : {"0x04,0,0,256", "0x04,0,0", "0x04,0,0,0,1", "0x04,0,0,0xZZ"})
+		{
+			check(!parseBoardParams({{"board_ctrl_words", words}}, board, error) && !error.empty(), "P34 malformed board words rejected");
+		}
+		for (const auto * number : {"nan", "inf", "0.5garbage", "1e999"})
+		{
+			check(!parseBoardParams({{"board_feedback_timeout_s", number}}, board, error) && !error.empty(), "P34 malformed board timeout rejected");
+		}
+		JointSlot slot;
+		for (const auto * number : {"256", "-1", "0x100", "1x", "0.5"})
+		{
+			check(!parseJointSlot({{"slot_kind", "arm_head"}, {"slot_bus", number}}, slot, error) && !error.empty(), "P34 malformed slot address rejected");
+		}
+		check(!parseJointSlot({{"slot_kind", "arm_head"}, {"slot_direction", "nan"}}, slot, error), "P34 nonfinite slot direction rejected");
+	}
+	{
+		UdpMaster addressed;
+		auto config = baseCfg();
+		config.nodes[0].id = 10;
+		config.nodes[1].id = 20;
+		config.nodes[1].statemachine = "udp_board";
+		config.board_layout.slots[1] = {SlotKind::kArmHead, 1., 1., 60., 3., 0, 1};
+		check(addressed.start(config), "P0-4 UDP start with sparse IDs");
+		msleep(180);
+		NodeCommand commands[2]{};
+		commands[1] = {NodeMode::kRun, true, 0., 0., .25, 0., 0.};
+		addressed.publishCommand(commands, 2);
+		addressed.enable(1);
+		msleep(35);
+		check(!resp.last().arm1_enable && !resp.last().arm0_enable, "P0-4 invalid ID 1 cannot address slot 1");
+		addressed.enable(20);
+		msleep(35);
+		check(resp.last().arm1_enable && !resp.last().arm0_enable, "P0-4 ID 20 enables only slot 1");
+		addressed.disable(20);
+		msleep(35);
+		check(!resp.last().arm1_enable, "P0-4 ID 20 disables slot 1");
+		addressed.stop();
+	}
+
 	{
 		UdpMaster dynamic;
 		auto cfg = baseCfg();
@@ -572,7 +650,7 @@ int main()
 		{
 			live[0].kp = kp;
 			live[0].kd = kd;
-			dynamic.publish_cmd(live, 2);
+			dynamic.publishCommand(live, 2);
 			msleep(50);
 			return resp.last();
 		};
@@ -592,7 +670,7 @@ int main()
 		msleep(220);
 		check(safe(), "UDP deadline gains");
 		publish(5, 1);
-		dynamic.quick_stop();
+		dynamic.quickStop();
 		msleep(60);
 		check(safe(), "UDP quick stop gains");
 		dynamic.stop();

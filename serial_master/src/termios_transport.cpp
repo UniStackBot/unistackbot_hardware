@@ -95,31 +95,27 @@ std::unique_ptr<TermiosTransport> TermiosTransport::open(const std::string & dev
 		err = "device/baudrate 非法";
 		return nullptr;
 	}
-	const int fd = ::open(device.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK);
+	auto transport = std::make_unique<TermiosTransport>(OpenToken{});
+	const int fd = ::open(device.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
 	if (fd < 0)
 	{
 		err = std::string("open(") + device + "): " + std::strerror(errno);
 		return nullptr;
 	}
-	// 独占 (防双主站)
+	transport->fd_ = fd;
+	// 自打开起只有 transport 拥有 fd。任何配置失败均由析构关闭一次。
 	if (ioctl(fd, TIOCEXCL, nullptr) != 0)
 	{
 		err = std::string("TIOCEXCL: ") + std::strerror(errno);
-		::close(fd);
 		return nullptr;
 	}
-	// Private constructor is accessible only inside the factory.
-	std::unique_ptr<TermiosTransport> t(new TermiosTransport());
-	t->fd_ = fd;
 	if (!configureRaw8N1(fd, err) || !setCustomBaud(fd, baudrate, err))
 	{
-		t.reset();
-		::close(fd);
 		return nullptr;
 	}
 	// 清残留 (上一次会话的在途字节)
 	tcflush(fd, TCIOFLUSH);
-	return t;
+	return transport;
 }
 
 TermiosTransport::~TermiosTransport()
@@ -150,7 +146,7 @@ ssize_t TermiosTransport::write(const std::uint8_t * buf, std::size_t n)
 	return ::write(fd_, buf, n);
 }
 
-std::size_t TermiosTransport::bytes_available() const
+std::size_t TermiosTransport::bytesAvailable() const
 {
 	if (fd_ < 0)
 	{

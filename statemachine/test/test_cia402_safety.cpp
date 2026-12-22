@@ -118,31 +118,31 @@ int main()
 
 	// ── ② 三步使能链 ──
 	s.update(swFb(kSwSOS, 0u, 1.25)); // 回 SOS, 实测位 1.25
-	check(s.can_enable(), "SOS can enable");
-	s.request_enable();
-	check(s.enable_requested(), "enable requested");
+	check(s.canEnable(), "SOS can enable");
+	s.requestEnable();
+	check(s.isEnableRequested(), "enable requested");
 
-	const NodeCommand c1 = s.enable_command();
+	const NodeCommand c1 = s.enableCommand();
 	check(c1.cmd_raw == 0x06, "chain step1: Shutdown (0x06)");
 	check(c1.mode == NodeMode::kRun, "chain step1 mode=RUN");
 	check(c1.position == 1.25, "target pos anchored to measured");
 
 	s.update(swFb(kSwRTSO)); // 设备确认第一步
 	check(s.native_state() == Cia402State::kReadyToSwitchOn, "chain: RTSO reached");
-	check(s.enable_requested(), "request alive mid-chain (机器自持)");
+	check(s.isEnableRequested(), "request alive mid-chain (机器自持)");
 
-	const NodeCommand c2 = s.enable_command();
+	const NodeCommand c2 = s.enableCommand();
 	check(c2.cmd_raw == 0x07, "chain step2: Switch On (0x07)");
 
 	s.update(swFb(kSwSO));
-	const NodeCommand c3 = s.enable_command();
+	const NodeCommand c3 = s.enableCommand();
 	check(c3.cmd_raw == 0x0F, "chain step3: Enable Operation (0x0F)");
 
 	s.update(swFb(kSwOE));
 	check(s.state() == NeutralState::kEnabled, "chain done → kEnabled");
-	check(!s.enable_requested(), "request self-cleared at OE (机器自持)");
+	check(!s.isEnableRequested(), "request self-cleared at OE (机器自持)");
 
-	const NodeCommand c4 = s.enable_command();
+	const NodeCommand c4 = s.enableCommand();
 	check(c4.cmd_raw == 0x0F, "post-enable hold frame");
 
 	// ── ③ 故障与复位链 ──
@@ -150,23 +150,23 @@ int main()
 	check(s.state() == NeutralState::kFault, "Fault → kFault");
 	s.update(swFb(kSwFault)); // 错误寄存器清了, statusword 仍 Fault
 	check(s.state() == NeutralState::kFault, "device-sticky: statusword 仍 Fault");
-	check(!s.can_enable(), "FAULT cannot enable");
+	check(!s.canEnable(), "FAULT cannot enable");
 
-	s.request_fault_clear();
-	check(s.fault_clear_requested(), "clear requested");
+	s.requestFaultClear();
+	check(s.isFaultClearRequested(), "clear requested");
 	s.update(swFb(kSwSOS)); // 复位生效 (codec 将发 0x80), statusword 离开 Fault
 	check(s.state() == NeutralState::kReady, "device left fault → kReady");
-	check(!s.fault_clear_requested(), "clear request acknowledged by statusword");
+	check(!s.isFaultClearRequested(), "clear request acknowledged by statusword");
 
 	// ── ④ 断使能 ──
 	s.update(swFb(kSwOE));
-	s.request_disable();
-	check(s.disable_requested(), "disable requested");
-	const NodeCommand d1 = s.disable_command();
+	s.requestDisable();
+	check(s.isDisableRequested(), "disable requested");
+	const NodeCommand d1 = s.disableCommand();
 	check(d1.cmd_raw == 0x00, "disable = Disable Voltage (0x00)");
 	s.update(swFb(kSwSOS));
 	check(s.state() == NeutralState::kReady, "SOS → kReady");
-	check(!s.disable_requested(), "disable request self-cleared at SOS");
+	check(!s.isDisableRequested(), "disable request self-cleared at SOS");
 
 	// ── ⑥ 未知 statusword 组合: 原生态保持 ──
 	s.update(swFb(kSwRTSO));

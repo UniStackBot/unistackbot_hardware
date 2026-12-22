@@ -6,11 +6,11 @@ namespace unistackbot_statemachine
 
 void UnitreeImSafety::update(const unistackbot_protocol::NodeFeedback & fb)
 {
-	last_fb_ = fb;
+	last_feedback_ = fb;
 
 	// ── 标准状态机: switch(当前态) × 输入事件 → 下一态 ──
 	// 每个 case 明确列出合法迁移; 非法迁移不发生 (状态保持)。
-	// FAULT 是粘性的: 一旦进入, 只有 confirm_fault_cleared() 握手才能离开。
+	// FAULT 是粘性的: 一旦进入, 只有 confirmFaultCleared() 握手才能离开。
 
 	switch (state_)
 	{
@@ -19,7 +19,7 @@ void UnitreeImSafety::update(const unistackbot_protocol::NodeFeedback & fb)
 		if (fb.error_raw != 0u)
 		{
 			state_ = NeutralState::kFault;
-			enable_req_ = false;
+			enable_requested_ = false;
 		}
 		else if (fb.mode == unistackbot_protocol::NodeMode::kRun)
 		{
@@ -36,7 +36,7 @@ void UnitreeImSafety::update(const unistackbot_protocol::NodeFeedback & fb)
 		if (fb.error_raw != 0u)
 		{
 			state_ = NeutralState::kFault;
-			enable_req_ = false;
+			enable_requested_ = false;
 		}
 		else if (fb.timeout_triggered)
 		{
@@ -54,7 +54,7 @@ void UnitreeImSafety::update(const unistackbot_protocol::NodeFeedback & fb)
 		if (fb.error_raw != 0u)
 		{
 			state_ = NeutralState::kFault;
-			enable_req_ = false;
+			enable_requested_ = false;
 		}
 		else if (fb.timeout_triggered)
 		{
@@ -72,7 +72,7 @@ void UnitreeImSafety::update(const unistackbot_protocol::NodeFeedback & fb)
 		if (fb.error_raw != 0u)
 		{
 			state_ = NeutralState::kFault;
-			enable_req_ = false;
+			enable_requested_ = false;
 		}
 		else if (!fb.timeout_triggered && fb.mode == unistackbot_protocol::NodeMode::kRun)
 		{
@@ -89,8 +89,8 @@ void UnitreeImSafety::update(const unistackbot_protocol::NodeFeedback & fb)
 
 	// ── FAULT: 粘性——不自动离开, 须显式清 ──
 	// 即使 error 瞬间回零也不离开——间歇性故障不能自动恢复 (防复撞)。
-	// 离开路径: request_fault_clear() → 泵发 kClear 帧 → error 持续为 0
-	//          → confirm_fault_cleared() 由泵在确认后调用。
+	// 离开路径: requestFaultClear() → 泵发 kClear 帧 → error 持续为 0
+	//          → confirmFaultCleared() 由泵在确认后调用。
 	case NeutralState::kFault:
 		break;
 
@@ -102,19 +102,19 @@ void UnitreeImSafety::update(const unistackbot_protocol::NodeFeedback & fb)
 	// 泵不再代清——链式机器的请求须活到链走完)
 	if (fb.mode == unistackbot_protocol::NodeMode::kRun)
 	{
-		enable_req_ = false;
+		enable_requested_ = false;
 	}
 	if (fb.mode == unistackbot_protocol::NodeMode::kStop)
 	{
-		disable_req_ = false;
+		disable_requested_ = false;
 	}
 }
 
-unistackbot_protocol::NodeCommand UnitreeImSafety::enable_command() const
+unistackbot_protocol::NodeCommand UnitreeImSafety::enableCommand() const
 {
 	unistackbot_protocol::NodeCommand cmd;
 	cmd.mode = unistackbot_protocol::NodeMode::kRun;
-	cmd.position = last_fb_.position;                    // 锚定实测位 (防跳变核心)
+	cmd.position = last_feedback_.position;              // 锚定实测位 (防跳变核心)
 	cmd.kp = unistackbot_protocol::unitree_im::kPriorKp; // 增益先验 (协议轴单一事实源)
 	cmd.kd = unistackbot_protocol::unitree_im::kPriorKd;
 	cmd.speed = 0.0;
@@ -123,7 +123,7 @@ unistackbot_protocol::NodeCommand UnitreeImSafety::enable_command() const
 	return cmd;
 }
 
-unistackbot_protocol::NodeCommand UnitreeImSafety::disable_command() const
+unistackbot_protocol::NodeCommand UnitreeImSafety::disableCommand() const
 {
 	unistackbot_protocol::NodeCommand cmd;
 	cmd.mode = unistackbot_protocol::NodeMode::kStop;

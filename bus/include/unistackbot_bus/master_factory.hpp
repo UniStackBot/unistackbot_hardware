@@ -18,7 +18,7 @@ namespace unistackbot_bus
 
 using BusConfigurator = bool (*)(const RawBusSpec & raw, ResolvedBusTopology & out, std::string & error);
 
-bool registerBusConfigurator(const std::string & name, BusConfigurator fn);
+bool registerBusConfigurator(const std::string & name, BusConfigurator frame_length);
 
 // 查找已注册的总线装配器；未注册则返回 nullptr（调用方走通用默认装配）
 [[nodiscard]] BusConfigurator findBusConfigurator(const std::string & name);

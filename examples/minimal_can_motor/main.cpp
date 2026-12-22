@@ -89,11 +89,11 @@ int main(int argc, char ** argv)
 		commands[0].kd = kDefaultKd;
 		commands[0].tau = 0.0;
 
-		master->publish_cmd(commands);
+		master->publishCommand(commands);
 
-		if (master->take_state(snapshots) && snapshots[0].valid)
+		if (master->takeState(snapshots) && snapshots[0].valid)
 		{
-			ULOG_INFO("pos=%.4f vel=%.4f state=%s", snapshots[0].fb.position, snapshots[0].fb.speed, toText(snapshots[0].state));
+			ULOG_INFO("pos=%.4f vel=%.4f state=%s", snapshots[0].feedback.position, snapshots[0].feedback.speed, toText(snapshots[0].state));
 		}
 		std::this_thread::sleep_for(std::chrono::milliseconds(kControlPeriodMs));
 	}

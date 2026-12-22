@@ -54,12 +54,12 @@ int main()
 	// ①b 交互类别完整性: 周期交换 + 慢通道事务 + 意图三件套 + 急停
 	using PubCmdFn = void (MasterBase::*)(const unistackbot_protocol::NodeCommand *, std::size_t);
 	static_assert(std::is_member_function_pointer_v<PubCmdFn>, "PDO-form cyclic exchange present");
-	static_assert(std::is_member_function_pointer_v<decltype(&MasterBase::read_param)>, "SDO-form slow-channel read present");
-	static_assert(std::is_member_function_pointer_v<decltype(&MasterBase::write_param)>, "SDO-form slow-channel write present");
-	static_assert(std::is_member_function_pointer_v<decltype(&MasterBase::quick_stop)>, "immediate command present");
+	static_assert(std::is_member_function_pointer_v<decltype(&MasterBase::readParameter)>, "SDO-form slow-channel read present");
+	static_assert(std::is_member_function_pointer_v<decltype(&MasterBase::writeParameter)>, "SDO-form slow-channel write present");
+	static_assert(std::is_member_function_pointer_v<decltype(&MasterBase::quickStop)>, "immediate command present");
 	static_assert(std::is_member_function_pointer_v<decltype(&MasterBase::enable)>, "enable intent present");
 	static_assert(std::is_member_function_pointer_v<decltype(&MasterBase::disable)>, "disable intent present");
-	static_assert(std::is_member_function_pointer_v<decltype(&MasterBase::fault_clear)>, "fault_clear present");
+	static_assert(std::is_member_function_pointer_v<decltype(&MasterBase::clearFault)>, "clearFault present");
 	check(true, "interaction categories complete (cyclic + transactional + immediate + intent trio)");
 
 	// ② 工厂契约

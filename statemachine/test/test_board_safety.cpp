@@ -8,8 +8,8 @@
  *
  * 覆盖 (2026-11-04 V2 批新增——主站门控依赖的意图语义):
  *   - enable 位→kEnabled / 无位→kReady 映射
- *   - 意图确认自清 (unitree/dm 先例): enable 位回显消费 enable_req_, 位清零消费 disable_req_
- *     —— 不自清则 enable_command 永久覆写命令流 (UdpMaster V2 门控前提)
+ *   - 意图确认自清 (unitree/dm 先例): enable 位回显消费 enable_requested_, 位清零消费 disable_requested_
+ *     —— 不自清则 enableCommand 永久覆写命令流 (UdpMaster V2 门控前提)
  *   - error≠0 / status=0x7E → kFault 粘性; 干净帧不离 FAULT; 清故障握手离开
  *   - timeout_triggered → kUnknown 信念撤销
  */
@@ -64,18 +64,18 @@ int main()
 	check(s->state() == Neutral::kEnabled, "enable 位 (bit8) → kEnabled");
 
 	printf("[2] 意图确认自清 (主站门控前提)\n");
-	// 使能意图在 READY 受理 → enable_command 覆写 → 板回显 enable 位 → 意图消费
+	// 使能意图在 READY 受理 → enableCommand 覆写 → 板回显 enable 位 → 意图消费
 	s->update(fb(false, 0x04)); // 回 READY
-	s->request_enable();
-	check(s->enable_requested(), "使能意图受理 (READY)");
-	check(s->enable_command().mode == unistackbot_protocol::NodeMode::kRun, "enable_command = kRun 锚定实测位");
+	s->requestEnable();
+	check(s->isEnableRequested(), "使能意图受理 (READY)");
+	check(s->enableCommand().mode == unistackbot_protocol::NodeMode::kRun, "enableCommand = kRun 锚定实测位");
 	s->update(fb(true, 0x04));
-	check(!s->enable_requested(), "enable 位回显 → 意图自清 (命令流可接管)");
+	check(!s->isEnableRequested(), "enable 位回显 → 意图自清 (命令流可接管)");
 	// 断使能意图 → 位清零 → 消费
-	s->request_disable();
-	check(s->disable_requested(), "断使能意图受理");
+	s->requestDisable();
+	check(s->isDisableRequested(), "断使能意图受理");
 	s->update(fb(false, 0x04));
-	check(!s->disable_requested(), "enable 位清零 → 断使能意图自清");
+	check(!s->isDisableRequested(), "enable 位清零 → 断使能意图自清");
 
 	printf("[3] FAULT 粘性 + 灾难位 0x7E + 清故障握手\n");
 	s->update(fb(true, 0x04, 0x02)); // 过压位
@@ -85,11 +85,11 @@ int main()
 	auto fresh = createNodeSafety("udp_board");
 	fresh->update(fb(false, 0x7E)); // 板灾难位
 	check(fresh->state() == Neutral::kFault, "status=0x7E 灾难位 → kFault");
-	s->request_fault_clear();
-	check(s->fault_clear_requested(), "清故障请求受理");
-	s->acknowledge_fault_clear();
+	s->requestFaultClear();
+	check(s->isFaultClearRequested(), "清故障请求受理");
+	s->acknowledgeFaultClear();
 	s->update(fb(true, 0x04, 0x0));
-	s->confirm_fault_cleared();
+	s->confirmFaultCleared();
 	check(s->state() == Neutral::kReady || s->state() == Neutral::kEnabled, "握手后 FAULT 解除");
 
 	printf("[4] 超时信念撤销\n");
@@ -121,17 +121,17 @@ int main()
 				ch->update(cf);
 			}
 			check(ch->state() == Neutral::kReady && ch->state() != Neutral::kEnabled, "永不 kEnabled (无使能反馈位, 不捏造; 使能语义=总线层模式确认证据)");
-			ch->request_enable();
-			check(ch->enable_requested(), "使能意图受理 (kReady)");
+			ch->requestEnable();
+			check(ch->isEnableRequested(), "使能意图受理 (kReady)");
 			ch->update(cf);
-			check(!ch->enable_requested(), "干净帧消费意图 (best-available 确认)");
+			check(!ch->isEnableRequested(), "干净帧消费意图 (best-available 确认)");
 			cf.state_raw = 0x7E; // 灾难位 (低字节)
 			ch->update(cf);
 			check(ch->state() == Neutral::kFault, "status=0x7E → kFault");
 			cf.state_raw = 0x04;
 			ch->update(cf);
 			check(ch->state() == Neutral::kFault, "FAULT 粘性 (复位事务住总线层)");
-			check(ch->safety_stop_command().mode == unistackbot_protocol::NodeMode::kStop, "bus4 停止形态 = kStop 零占位 (无位置保持证据, 板侧行为待现场)");
+			check(ch->safetyStopCommand().mode == unistackbot_protocol::NodeMode::kStop, "bus4 停止形态 = kStop 零占位 (无位置保持证据, 板侧行为待现场)");
 		}
 	}
 

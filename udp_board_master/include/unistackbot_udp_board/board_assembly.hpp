@@ -26,9 +26,9 @@ struct BoardAssembly
 	bool ok{false};
 	std::string error;
 };
-JointSlot parseJointSlot(const std::unordered_map<std::string, std::string> & params);
+[[nodiscard]] bool parseJointSlot(const std::unordered_map<std::string, std::string> & params, JointSlot & joint_slot, std::string & error);
 // 板级全局参数解析 (ctrl_words/timeout; 原 RobotSystem 内联迁入)
-BoardAssembly parseBoardParams(const std::unordered_map<std::string, std::string> & params);
+[[nodiscard]] bool parseBoardParams(const std::unordered_map<std::string, std::string> & params, BoardAssembly & board_assembly, std::string & error);
 
 bool assembleBoard(const std::vector<JointSlot> & joints, unistackbot_protocol::BoardLayout & layout, std::string & error);
 } // namespace unistackbot_udp_board

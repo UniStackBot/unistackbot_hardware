@@ -78,33 +78,34 @@ template <typename T> bool number(const std::unordered_map<std::string, std::str
 
 bool parseNodeGains(const RawJointSpec & joint, NodeSpec & node, std::string & error)
 {
-	const auto & p = joint.params;
+	const auto & parameters = joint.params;
 	double slot_kp = node.default_kp;
 	double slot_kd = node.default_kd;
-	if (!number(p, "slot_pcl_kp", slot_kp, error) || !number(p, "slot_pcl_kd", slot_kd, error) || !number(p, "max_kp", node.max_kp, error) || !number(p, "max_kd", node.max_kd, error))
+	if (!number(parameters, "slot_pcl_kp", slot_kp, error) || !number(parameters, "slot_pcl_kd", slot_kd, error) || !number(parameters, "max_kp", node.max_kp, error) ||
+		!number(parameters, "max_kd", node.max_kd, error))
 	{
 		return false;
 	}
 	node.default_kp = slot_kp;
 	node.default_kd = slot_kd;
-	if (!number(p, "kp", node.default_kp, error) || !number(p, "kd", node.default_kd, error))
+	if (!number(parameters, "kp", node.default_kp, error) || !number(parameters, "kd", node.default_kd, error))
 	{
 		return false;
 	}
-	const auto flag = p.find("dynamic_gains");
-	if ((flag != p.end() && flag->second != "true" && flag->second != "false") || (p.count("max_kp") && node.max_kp < 0) || (p.count("max_kd") && node.max_kd < 0) || !node.validGains() ||
-		!node.acceptsGains(slot_kp, slot_kd))
+	const auto flag = parameters.find("dynamic_gains");
+	if ((flag != parameters.end() && flag->second != "true" && flag->second != "false") || (parameters.count("max_kp") && node.max_kp < 0) || (parameters.count("max_kd") && node.max_kd < 0) ||
+		!node.validGains() || !node.acceptsGains(slot_kp, slot_kd))
 	{
 		error = "invalid gain or gain limit: " + joint.name;
 		return false;
 	}
-	node.dynamic_gains = flag != p.end() && flag->second == "true";
+	node.dynamic_gains = flag != parameters.end() && flag->second == "true";
 	return true;
 }
 
-bool registerBusConfigurator(const std::string & name, BusConfigurator fn)
+bool registerBusConfigurator(const std::string & name, BusConfigurator frame_length)
 {
-	return fn && !name.empty() && configurators().emplace(name, fn).second;
+	return frame_length && !name.empty() && configurators().emplace(name, frame_length).second;
 }
 
 BusConfigurator findBusConfigurator(const std::string & name)

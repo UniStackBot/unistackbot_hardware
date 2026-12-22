@@ -76,7 +76,7 @@ const char * cia402ToText(Cia402State s)
 
 void Cia402Safety::update(const unistackbot_protocol::NodeFeedback & fb)
 {
-	last_fb_ = fb;
+	last_feedback_ = fb;
 	sw_ = fb.state_raw;
 
 	// 原生层: 七态解码 (未知组合保持原态 —— statusword 过渡期是正常现象)
@@ -99,7 +99,7 @@ void Cia402Safety::update(const unistackbot_protocol::NodeFeedback & fb)
 	case Cia402State::kFaultReactionActive:
 	case Cia402State::kFault:
 		state_ = NeutralState::kFault;
-		enable_req_ = false; // 故障即撤使能意图 (骨架纪律同款)
+		enable_requested_ = false; // 故障即撤使能意图 (骨架纪律同款)
 		break;
 	default: // SOS / RTSO / SO / NotReady → 未出力/未上电 = 可使能面
 		state_ = NeutralState::kReady;
@@ -109,24 +109,24 @@ void Cia402Safety::update(const unistackbot_protocol::NodeFeedback & fb)
 	// 请求生命周期机器自持 (链式使能的关键: 泵不清请求, 确认即清)
 	if (native_ == Cia402State::kOperationEnabled)
 	{
-		enable_req_ = false; // 链走完
+		enable_requested_ = false; // 链走完
 	}
 	if (native_ == Cia402State::kSwitchOnDisabled)
 	{
-		disable_req_ = false; // 已到安全怠速
+		disable_requested_ = false; // 已到安全怠速
 	}
-	if (fault_clear_req_ && native_ != Cia402State::kFault && native_ != Cia402State::kFaultReactionActive)
+	if (fault_clear_requested_ && native_ != Cia402State::kFault && native_ != Cia402State::kFaultReactionActive)
 	{
-		fault_clear_req_ = false; // 设备已离开故障 (statusword 为证)
+		fault_clear_requested_ = false; // 设备已离开故障 (statusword 为证)
 	}
 }
 
-unistackbot_protocol::NodeCommand Cia402Safety::enable_command() const
+unistackbot_protocol::NodeCommand Cia402Safety::enableCommand() const
 {
 	unistackbot_protocol::NodeCommand cmd;
 	cmd.mode = unistackbot_protocol::NodeMode::kRun;
 	cmd.watchdog_enable = true;
-	cmd.position = last_fb_.position; // 目标位置锚实测 (防跳变, 同骨架纪律)
+	cmd.position = last_feedback_.position; // 目标位置锚实测 (防跳变, 同骨架纪律)
 
 	// 链上下一步 (每次调用一步, 设备确认后 update() 推进原生状态)
 	switch (native_)
@@ -147,7 +147,7 @@ unistackbot_protocol::NodeCommand Cia402Safety::enable_command() const
 	return cmd;
 }
 
-unistackbot_protocol::NodeCommand Cia402Safety::disable_command() const
+unistackbot_protocol::NodeCommand Cia402Safety::disableCommand() const
 {
 	unistackbot_protocol::NodeCommand cmd;
 	cmd.mode = unistackbot_protocol::NodeMode::kStop;

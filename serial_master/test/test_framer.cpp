@@ -56,7 +56,7 @@ void makeFb(Cmd, std::uint8_t out[26], std::uint8_t id, std::uint8_t mode)
 FrameSpec spec()
 {
 	unistackbot_protocol::UnitreeImCore core;
-	return core.framespec();
+	return core.frameSpec();
 }
 
 } // namespace

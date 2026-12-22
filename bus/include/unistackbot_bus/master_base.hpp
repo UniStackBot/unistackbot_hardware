@@ -31,9 +31,9 @@
 //
 // 消费方: SystemInterface (ros2_control 适配层, 全工程唯一碰 ROS 的总线路径)。
 // 交互类别 (2026-09-24 补全, 覆盖 PDO/SDO 两形):
-//   ①周期交换 (PDO 形): publish_cmd/take_state —— 覆盖写/取最新, RT 路径;
-//   ②事务访问 (SDO 形): read_param/write_param —— 请求-应答带超时, 非 RT 慢通道;
-//   ③即发命令: quick_stop / enable / disable / fault_clear (意图三件套+急停)。
+//   ①周期交换 (PDO 形): publishCommand/takeState —— 覆盖写/取最新, RT 路径;
+//   ②事务访问 (SDO 形): readParameter/writeParameter —— 请求-应答带超时, 非 RT 慢通道;
+//   ③即发命令: quickStop / enable / disable / clearFault (意图三件套+急停)。
 // 内部实现 (泵线程/时隙/transport) 对调用方零可见。
 //
 // 交换类型自持 (NodeCommand/NodeFeedback/NodeSnapshot, protocol 包类型) —— 不引用
@@ -51,7 +51,7 @@ struct NodeSpec
 	std::uint8_t id = 0;      // 节点总线 ID
 	std::string protocol;     // 协议名 (空 → 回退段级 MasterConfig::protocol)
 	std::string statemachine; // 状态机名 (空 → 回退段级; 传感器节点回退后须为空)
-	double ratio = 0.0;       // 减速比 (语义经 ProtocolCore::ratio_valid 校验)
+	double ratio = 0.0;       // 减速比 (语义经 ProtocolCore::isRatioValid 校验)
 
 	/*
 	 * CAN 帧头路由 (2026-10-27, CAN 主站必填/其他总线忽略; CAN ID 住帧头,
@@ -208,7 +208,7 @@ struct ResolvedBusTopology
 // (失鲜撤销); stamp_ns = 该快照数据的合格接收时刻 (单调, 失鲜发布不刷新)。
 struct NodeSnapshot
 {
-	unistackbot_protocol::NodeFeedback fb;
+	unistackbot_protocol::NodeFeedback feedback;
 	unistackbot_statemachine::NeutralState state = unistackbot_statemachine::NeutralState::kUnknown;
 	bool valid = false;         // false = 从未见过合格反馈, 或失鲜撤销
 	std::uint64_t stamp_ns = 0; // 最近合格反馈接收时刻 (0=从未)
@@ -256,13 +256,13 @@ class MasterBase
 {
 public:
 	virtual ~MasterBase() = default;
-	[[nodiscard]] virtual MasterTimingCapabilities timing_capabilities() const
+	[[nodiscard]] virtual MasterTimingCapabilities timingCapabilities() const
 	{
 		return {};
 	}
 
 	// Single diagnostics consumer. Other masters may omit timing instrumentation.
-	[[nodiscard]] virtual BusTimingStats timing_stats() const
+	[[nodiscard]] virtual BusTimingStats timingStats() const
 	{
 		return {};
 	}
@@ -276,45 +276,45 @@ public:
 
 	// 命令面: 覆盖写取最新 (非阻塞, 永不等待)。n 必须 == 启动段节点数 (不符=调用方 bug,
 	// 静默忽略——交换层尺寸契约)。
-	virtual void publish_cmd(const unistackbot_protocol::NodeCommand * cmds, std::size_t n) = 0;
-	void publish_cmd(const std::vector<unistackbot_protocol::NodeCommand> & cmds)
+	virtual void publishCommand(const unistackbot_protocol::NodeCommand * cmds, std::size_t n) = 0;
+	void publishCommand(const std::vector<unistackbot_protocol::NodeCommand> & cmds)
 	{
-		publish_cmd(cmds.data(), cmds.size());
+		publishCommand(cmds.data(), cmds.size());
 	}
 	// 状态面: 取最新快照 (非阻塞)。out 预分配 (resize ≥ 段节点数, 交换层按位填充)。
 	// 返回 true = **本次调用取到了新发布的快照** (自本调用方上次取到后有发布);
 	// false = 快照未变, out 内容仍为上次值 (R2 契约 2026-11-04: "true=比上次新" 由
 	// 主站按发布序号判定, 不由交换层 read 的成功与否冒充——重复读同一快照返回 false)。
-	[[nodiscard]] virtual bool take_state(std::vector<NodeSnapshot> & out) = 0;
+	[[nodiscard]] virtual bool takeState(std::vector<NodeSnapshot> & out) = 0;
 
 	// Independent of joint frames. Fill preallocated values in declaration order.
 	// Do not resize. Return false for no update, or publish valid=false on stale data.
-	[[nodiscard]] virtual bool take_sensors(std::vector<SensorSnapshot> & out)
+	[[nodiscard]] virtual bool takeSensors(std::vector<SensorSnapshot> & out)
 	{
 		(void)out;
 		return false;
 	}
 
 	// 安全面: 急停原子旗 (下一拍生效, 各段按协议广播停)
-	virtual void quick_stop() = 0;
+	virtual void quickStop() = 0;
 	// ── 意图接口三件套 (2026-10-21 补齐 enable/disable; 语义边界) ──
 	// enable/disable = **意图请求** (异步下一拍生效): 泵经状态机守卫 (仅 READY 可
 	// 使能, FAULT 拒且意图失效) → 发协议使能/断能帧 → 反馈确认后请求自清。
-	// quick_stop 与它们的区别: 急停是**原子旗**不等状态机全段立即 (压一切, 含意图);
-	// 意图是协商流有守卫有确认。publish_cmd 的 mode 字段 = 运行中数据流, 不作使能的
+	// quickStop 与它们的区别: 急停是**原子旗**不等状态机全段立即 (压一切, 含意图);
+	// 意图是协商流有守卫有确认。publishCommand 的 mode 字段 = 运行中数据流, 不作使能的
 	// 隐蔽通道 (职责分离)。disable = 操作员显式断能 (运输/维护, 失能无保持力警示)。
 	virtual void enable(std::uint8_t node_id) = 0;
 	virtual void disable(std::uint8_t node_id) = 0;
 	// 安全面: 清故障请求旗 (全节点; 0xFB → error 持续 0 → confirm 握手, FAULT 粘性)
-	virtual void fault_clear() = 0;
+	virtual void clearFault() = 0;
 	// 段级粗态 (worst-of 聚合: 任一节点 FAULT 即 FAULT; 无反馈=kUnknown)
 	[[nodiscard]] virtual unistackbot_statemachine::NeutralState state() const = 0;
 
 	// ── 慢通道 (SDO 形事务访问, 2026-09-24 补类别; 只许非 RT 上下文调用) ──
 	// 协议无此能力 → kUnsupported。参数帧组装严禁在主站内——进 ProtocolCore 加法
 	// (挂账: 触发器=第一个真实现, 达妙 0x33/0x55 或 CiA402 SDO)。
-	[[nodiscard]] virtual ParamStatus read_param(std::uint8_t node_id, std::uint32_t key, std::uint64_t & out_raw, int timeout_ms) = 0;
-	[[nodiscard]] virtual ParamStatus write_param(std::uint8_t node_id, std::uint32_t key, std::uint64_t raw_value, int timeout_ms) = 0;
+	[[nodiscard]] virtual ParamStatus readParameter(std::uint8_t node_id, std::uint32_t key, std::uint64_t & out_raw, int timeout_ms) = 0;
+	[[nodiscard]] virtual ParamStatus writeParameter(std::uint8_t node_id, std::uint32_t key, std::uint64_t raw_value, int timeout_ms) = 0;
 };
 
 } // namespace unistackbot_bus

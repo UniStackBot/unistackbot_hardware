@@ -18,7 +18,7 @@
  *                与 disable 显式断能分治)
  *   idle = kStop (未使能驻留)
  *
- * 清故障: ctrl_word=Reset(0x1) 特殊拍 (主站发) → error 持续 0 → confirm_fault_cleared。
+ * 清故障: ctrl_word=Reset(0x1) 特殊拍 (主站发) → error 持续 0 → confirmFaultCleared。
  * M4 真板批次验证该语义 (mos 侧无实测证据, provisional)。
  * bus4 (底盘/升降) 反馈无使能位——勿用本类, 走 BoardChassisSafety (A批 R4)。
  */
@@ -32,10 +32,10 @@ class BoardSafety final : public NodeSafety
 {
 public:
 	void update(const unistackbot_protocol::NodeFeedback & fb) override;
-	[[nodiscard]] unistackbot_protocol::NodeCommand enable_command() const override;
-	[[nodiscard]] unistackbot_protocol::NodeCommand disable_command() const override;
-	[[nodiscard]] unistackbot_protocol::NodeCommand safety_stop_command() const override;
-	[[nodiscard]] unistackbot_protocol::NodeCommand idle_command() const override;
+	[[nodiscard]] unistackbot_protocol::NodeCommand enableCommand() const override;
+	[[nodiscard]] unistackbot_protocol::NodeCommand disableCommand() const override;
+	[[nodiscard]] unistackbot_protocol::NodeCommand safetyStopCommand() const override;
+	[[nodiscard]] unistackbot_protocol::NodeCommand idleCommand() const override;
 };
 
 } // namespace unistackbot_statemachine

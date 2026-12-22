@@ -86,7 +86,7 @@ public:
 		return static_cast<ssize_t>(n);
 	}
 
-	[[nodiscard]] std::size_t bytes_available() const override
+	[[nodiscard]] std::size_t bytesAvailable() const override
 	{
 		return rx_.size();
 	}

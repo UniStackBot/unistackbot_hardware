@@ -1,11 +1,13 @@
 #include "rt_tune/rt_tune.hpp"
 #include "sp_latest/spsc_exchange_buffer.hpp"
 #include "ulog/ulog.hpp"
+#include "unistackbot_bus/drive_stop.hpp"
 #include "unistackbot_bus/master_factory.hpp"
 #include "unistackbot_canfd/canfd_master.hpp"
 #include "unistackbot_protocol/protocol_factory.hpp"
 #include "unistackbot_statemachine/node_safety_factory.hpp"
 
+#include <algorithm>
 #include <cerrno>
 #include <cstring>
 #include <ctime>
@@ -69,7 +71,7 @@ socket 装配 (设计 §2 五选项; 独立函数 = 无 goto 的显式错误流)
 返回 fd (≥0) 或 -1 (err 已填)。链路参数 (bitrate/restart-ms/txqueuelen)
 由外部脚本装配 (P7)——本函数只开 socket 不碰链路。
 */
-[[nodiscard]] int openCanSocket(const MasterConfig & cfg, std::string & err)
+[[nodiscard]] int openCanSocket(const MasterConfig & config, std::string & err)
 {
 	const int fd = socket(PF_CAN, SOCK_RAW, CAN_RAW);
 	if (fd < 0)
@@ -90,13 +92,13 @@ socket 装配 (设计 §2 五选项; 独立函数 = 无 goto 的显式错误流)
 	错误帧 (CAN_ERR_FLAG 须同时置 can_id 与 can_mask, 设计 §4 订阅注意①)
 	*/
 	{
-		std::vector<can_filter> flt;
-		flt.reserve(cfg.nodes.size() + 1);
-		for (const NodeSpec & s : cfg.nodes)
+		std::vector<can_filter> filters;
+		filters.reserve(config.nodes.size() + 1);
+		for (const NodeSpec & s : config.nodes)
 		{
-			flt.push_back(can_filter{s.can_recv_id, CAN_EFF_FLAG | CAN_RTR_FLAG | 0x7FFu});
+			filters.push_back(can_filter{s.can_recv_id, CAN_EFF_FLAG | CAN_RTR_FLAG | 0x7FFu});
 		}
-		if (setsockopt(fd, SOL_CAN_RAW, CAN_RAW_FILTER, flt.data(), flt.size() * sizeof(can_filter)) < 0)
+		if (setsockopt(fd, SOL_CAN_RAW, CAN_RAW_FILTER, filters.data(), filters.size() * sizeof(can_filter)) < 0)
 		{
 			err = std::string("CAN_RAW_FILTER: ") + std::strerror(errno);
 			::close(fd);
@@ -107,8 +109,8 @@ socket 装配 (设计 §2 五选项; 独立函数 = 无 goto 的显式错误流)
 	// 的 CAN_ERR_FLAG 条目不投递——内核只按 err_mask 生成错误帧, BUSOFF/RESTARTED
 	// 全链死。设计 §2④ 本来就是这么写的)
 	{
-		can_err_mask_t em = CAN_ERR_MASK; // 全九类 (第一版策略: 计数记账)
-		if (setsockopt(fd, SOL_CAN_RAW, CAN_RAW_ERR_FILTER, &em, sizeof(em)) < 0)
+		can_err_mask_t error_mask = CAN_ERR_MASK; // 全九类 (第一版策略: 计数记账)
+		if (setsockopt(fd, SOL_CAN_RAW, CAN_RAW_ERR_FILTER, &error_mask, sizeof(error_mask)) < 0)
 		{
 			err = std::string("CAN_RAW_ERR_FILTER: ") + std::strerror(errno);
 			::close(fd);
@@ -124,8 +126,8 @@ socket 装配 (设计 §2 五选项; 独立函数 = 无 goto 的显式错误流)
 	}
 	// ⑤ 非阻塞 (RX 无条件非阻塞——设计 §2: 阻塞等帧 = 从站死你卡死)
 	{
-		int nb = 1;
-		if (ioctl(fd, FIONBIO, &nb) < 0)
+		int non_blocking = 1;
+		if (ioctl(fd, FIONBIO, &non_blocking) < 0)
 		{
 			err = std::string("FIONBIO: ") + std::strerror(errno);
 			::close(fd);
@@ -135,16 +137,16 @@ socket 装配 (设计 §2 五选项; 独立函数 = 无 goto 的显式错误流)
 	// bind (接口不存在 = ifindex 0, fail-fast)
 	sockaddr_can addr{};
 	addr.can_family = AF_CAN;
-	addr.can_ifindex = static_cast<int>(if_nametoindex(cfg.endpoint.c_str()));
+	addr.can_ifindex = static_cast<int>(if_nametoindex(config.endpoint.c_str()));
 	if (addr.can_ifindex == 0)
 	{
-		err = "接口 '" + cfg.endpoint + "' 不存在 (ip link show; 链路装配见台架脚本)";
+		err = "接口 '" + config.endpoint + "' 不存在 (ip link show; 链路装配见台架脚本)";
 		::close(fd);
 		return -1;
 	}
 	if (bind(fd, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) < 0)
 	{
-		err = std::string("bind(") + cfg.endpoint + "): " + std::strerror(errno);
+		err = std::string("bind(") + config.endpoint + "): " + std::strerror(errno);
 		::close(fd);
 		return -1;
 	}
@@ -157,60 +159,65 @@ namespace unistackbot_canfd
 
 struct CanFdMaster::Impl
 {
-	MasterConfig cfg;
+	MasterConfig config;
 
 	// ── socket (单线程独占: 泵线程 read/write 同 fd, 零跨线程交接) ──
-	int sock = -1;
+	int socket_fd = -1;
 
 	// ── 组合模型 per-node (start 期经工厂自建; 循环期只读, RT 零分配) ──
-	std::vector<std::unique_ptr<ProtocolCore>> proto;
+	std::vector<std::unique_ptr<ProtocolCore>> protocols;
 	std::vector<std::unique_ptr<NodeSafety>> safety;
 	// CAN ID 分发表: recv_id → 节点槽 (装配期校验唯一; 线性扫 n≤~16)
 	[[nodiscard]] std::size_t findNodeByRecvId(std::uint32_t can_id) const
 	{
-		for (std::size_t i = 0; i < cfg.nodes.size(); ++i)
+		for (std::size_t i = 0; i < config.nodes.size(); ++i)
 		{
-			if (cfg.nodes[i].can_recv_id == can_id)
+			if (config.nodes[i].can_recv_id == can_id)
 			{
 				return i;
 			}
 		}
-		return cfg.nodes.size();
+		return config.nodes.size();
 	}
 
 	// ── 交换通道 (SpscExchangeBuffer: 装配期定容, 零锁零等待) ──
-	SpscExchangeBuffer<NodeCommand> cmd_ch;
+	SpscExchangeBuffer<NodeCommand> command_channel;
 	// D1 FIX-4b: 槽所有权 CAS 交接 + state() 独立聚合面 (SPSC 归属修正)
-	SpscExchangeBuffer<NodeSnapshot> state_ch;
+	SpscExchangeBuffer<NodeSnapshot> state_channel;
 	std::atomic<std::uint8_t> worst_state_cache{0};
-	std::uint64_t state_last_seq = 0; // R2 契约 (2026-11-04 A批): take_state 新帧判断
+	std::uint64_t state_last_seq = 0; // R2 契约 (2026-11-04 A批): takeState 新帧判断
 
 	// ── 线程控制 ──
 	std::thread cycle_thread;
 	std::atomic<bool> stop_flag{false};
-	std::atomic<bool> quick_stop_flag{false};
-	std::atomic<bool> fault_clear_flag{false};
-	std::unique_ptr<std::atomic<std::uint8_t>[]> intent; // 0=无 1=enable 2=disable
+	// 代次取消在途恢复，截止序号和发布时间同时阻止陈旧目标复活。
+	unistackbot_bus::DriveStop drive_stop;
+	std::uint64_t observed_stop_epoch = 0;
+	std::uint64_t recovery_epoch = unistackbot_bus::DriveStop::kNoRequest;
+	std::uint64_t invalidated_command_sequence = 0;
+	std::uint64_t command_cutoff_ns = 0;
+	std::unique_ptr<std::atomic<std::uint64_t>[]> intent; // 0=无 1=enable 2=disable
 	std::atomic<bool> started{false};
 	bool bus_off = false; // BUSOFF 急停旗/RESTARTED 恢复 (总线线程唯一写者)
 
 	// ── 循环态 (总线线程唯一写者; start() 复位) ──
-	std::vector<NodeFeedback> fb;
+	std::vector<NodeFeedback> feedback_frames;
 	std::vector<std::uint64_t> last_seen_cycle;
 	std::vector<unistackbot_protocol::NodeCommand> last_sent;
 	std::vector<std::uint64_t> last_rx_ns;
+	std::vector<std::uint64_t> clear_sent_sequence;
 	std::uint64_t cycle = 0;
 	std::uint64_t last_cmd_seq = 0; // 读门控: seq 变化才全量 read (RT 纪律)
 
 	// ── 工作缓冲 (随 Impl 一次分配; 循环内零构造零分配) ──
-	std::vector<NodeCommand> cmd; // 装配期 resize
-	NodeCommand slot_cmd;
+	std::vector<NodeCommand> commands; // 装配期 resize
+	NodeCommand slot_command;
 	std::uint8_t tx_payload[kMaxCanData];
-	NodeFeedback rx_fb;
+	NodeFeedback decoded_feedback;
 	std::vector<NodeSnapshot> snap; // 装配期 resize
 	// recvmsg 工作件 (栈复用成员化: 循环内零构造)
-	std::uint8_t rx_buf[72]; // canfd_frame 全尺寸 (16B 经典为其前缀, 按返回长度分型)
-	char rx_control[64];     // CMSG_SPACE(timespec) 上界
+	std::uint8_t rx_frame_storage[72]; // canfd_frame 全尺寸 (16B 经典为其前缀, 按返回长度分型)
+	char rx_control[64];               // CMSG_SPACE(timespec) 上界
 };
 
 CanFdMaster::CanFdMaster() : impl_(std::make_unique<Impl>())
@@ -222,16 +229,16 @@ CanFdMaster::~CanFdMaster()
 	stop();
 }
 
-const NodeSafety & CanFdMaster::node_safety(std::size_t index) const
+const NodeSafety & CanFdMaster::nodeSafety(std::size_t index) const
 {
 	return *impl_->safety[index];
 }
 
 // ───────────────────────── start: 装配 + 校验 ─────────────────────────
 
-bool CanFdMaster::start(const MasterConfig & cfg)
+bool CanFdMaster::start(const MasterConfig & config)
 {
-	for (const auto & node : cfg.nodes)
+	for (const auto & node : config.nodes)
 	{
 		if (!node.validGains())
 		{
@@ -245,37 +252,38 @@ bool CanFdMaster::start(const MasterConfig & cfg)
 	{
 		return false;
 	}
-	if (!timing_.configure(cfg, timing_capabilities()))
+	if (!timing_.configure(config, timingCapabilities()))
 	{
 		return false;
 	}
-	if (cfg.rate_hz <= 0.0 || cfg.nodes.empty() || cfg.endpoint.empty())
+	if (config.rate_hz <= 0.0 || config.nodes.empty() || config.endpoint.empty())
 	{
 		return false;
 	}
-	if (cfg.thread_priority < 0 || cfg.thread_priority > 99 || cfg.cpu_affinity < -1 || cfg.stale_cycles == 0)
+	if (config.thread_priority < 0 || config.thread_priority > 99 || config.cpu_affinity < -1 || config.stale_cycles == 0)
 	{
 		return false;
 	}
-	const std::size_t n = cfg.nodes.size();
-	impl_->cfg = cfg;
-	impl_->proto.clear();
-	impl_->proto.resize(n);
+	const std::size_t n = config.nodes.size();
+	impl_->config = config;
+	impl_->protocols.clear();
+	impl_->protocols.resize(n);
 	impl_->safety.clear();
 	impl_->safety.resize(n);
-	impl_->fb.assign(n, NodeFeedback{});
+	impl_->feedback_frames.assign(n, NodeFeedback{});
 	impl_->last_seen_cycle.assign(n, kNeverSeen);
 	impl_->last_rx_ns.assign(n, 0);
+	impl_->clear_sent_sequence.assign(n, unistackbot_bus::DriveStop::kNoRequest);
 	impl_->last_sent.assign(n, {});
-	impl_->cmd.assign(n, NodeCommand{});
+	impl_->commands.assign(n, NodeCommand{});
 	impl_->snap.assign(n, NodeSnapshot{});
 	// Preserve C++17 default initialization. Each atomic is explicitly stored before polling.
-	impl_->intent.reset(new std::atomic<std::uint8_t>[n]);
+	impl_->intent = std::make_unique<std::atomic<std::uint64_t>[]>(n);
 	const auto failCleanup = [this, n]()
 	{
 		for (std::size_t k = 0; k < n; ++k)
 		{
-			impl_->proto[k].reset();
+			impl_->protocols[k].reset();
 			impl_->safety[k].reset();
 		}
 	};
@@ -286,7 +294,7 @@ tx 帧头——任一撞车 = 静默互吃帧/命令错送, 装配期拒绝。
 	*/
 	for (std::size_t i = 0; i < n; ++i)
 	{
-		const NodeSpec & s = cfg.nodes[i];
+		const NodeSpec & s = config.nodes[i];
 		if (s.can_send_id == 0 || s.can_send_id > 0x7FFu || s.can_recv_id == 0 || s.can_recv_id > 0x7FFu)
 		{
 			ULOG_ERROR("CanFdMaster: 节点 #%zu (id 0x%02X) CAN ID 非法 (send=0x%03X recv=0x%03X; 须 1..0x7FF)", i, s.id, s.can_send_id, s.can_recv_id);
@@ -294,17 +302,17 @@ tx 帧头——任一撞车 = 静默互吃帧/命令错送, 装配期拒绝。
 		}
 		for (std::size_t j = 0; j < i; ++j)
 		{
-			if (s.can_send_id == cfg.nodes[j].can_send_id || s.can_recv_id == cfg.nodes[j].can_recv_id)
+			if (s.can_send_id == config.nodes[j].can_send_id || s.can_recv_id == config.nodes[j].can_recv_id)
 			{
-				ULOG_ERROR("CanFdMaster: 节点 #%zu 与 #%zu CAN ID 重复 (send %03X/%03X recv %03X/%03X)", j, i, cfg.nodes[j].can_send_id, s.can_send_id, cfg.nodes[j].can_recv_id, s.can_recv_id);
+				ULOG_ERROR("CanFdMaster: 节点 #%zu 与 #%zu CAN ID 重复 (send %03X/%03X recv %03X/%03X)", j, i, config.nodes[j].can_send_id, s.can_send_id, config.nodes[j].can_recv_id, s.can_recv_id);
 				return false;
 			}
 			// 跨方向撞车 (2026-10-28 审核修): A.send == B.recv → A 命令帧与 B 反馈帧
 			// 同 ID 仲裁互吃 + 主站分发错投——注释宣称拒绝的"静默互吃帧"正是此形态
-			if (s.can_send_id == cfg.nodes[j].can_recv_id || s.can_recv_id == cfg.nodes[j].can_send_id)
+			if (s.can_send_id == config.nodes[j].can_recv_id || s.can_recv_id == config.nodes[j].can_send_id)
 			{
 				ULOG_ERROR(
-					"CanFdMaster: 节点 #%zu 与 #%zu CAN ID 跨方向撞车 (send %03X/recv %03X vs send %03X/recv %03X)", j, i, cfg.nodes[j].can_send_id, cfg.nodes[j].can_recv_id, s.can_send_id,
+					"CanFdMaster: 节点 #%zu 与 #%zu CAN ID 跨方向撞车 (send %03X/recv %03X vs send %03X/recv %03X)", j, i, config.nodes[j].can_send_id, config.nodes[j].can_recv_id, s.can_send_id,
 					s.can_recv_id);
 				return false;
 			}
@@ -315,9 +323,9 @@ tx 帧头——任一撞车 = 静默互吃帧/命令错送, 装配期拒绝。
 	{
 		for (std::size_t j = 0; j < i; ++j)
 		{
-			if (cfg.nodes[i].id == cfg.nodes[j].id)
+			if (config.nodes[i].id == config.nodes[j].id)
 			{
-				ULOG_ERROR("CanFdMaster: 节点 #%zu 与 #%zu id 重复 (0x%02X)", i, j, cfg.nodes[i].id);
+				ULOG_ERROR("CanFdMaster: 节点 #%zu 与 #%zu id 重复 (0x%02X)", i, j, config.nodes[i].id);
 				return false;
 			}
 		}
@@ -326,82 +334,97 @@ tx 帧头——任一撞车 = 静默互吃帧/命令错送, 装配期拒绝。
 	// ── 组合模型装配 (serial 同款): 名字解析 + 五重校验 + 双工厂 per-node ──
 	for (std::size_t i = 0; i < n; ++i)
 	{
-		const NodeSpec & spec = cfg.nodes[i];
-		const std::string pname = !spec.protocol.empty() ? spec.protocol : cfg.protocol;
-		const std::string sname = !spec.statemachine.empty() ? spec.statemachine : cfg.statemachine;
-		if (pname.empty())
+		const NodeSpec & spec = config.nodes[i];
+		const std::string protocol_name = !spec.protocol.empty() ? spec.protocol : config.protocol;
+		const std::string statemachine_name = !spec.statemachine.empty() ? spec.statemachine : config.statemachine;
+		if (protocol_name.empty())
 		{
 			ULOG_ERROR("CanFdMaster: 节点 #%zu (id 0x%02X) 缺协议名 (节点级与段级皆空)", i, spec.id);
 			failCleanup();
 			return false;
 		}
-		impl_->proto[i] = createProtocolCore(pname);
-		if (impl_->proto[i] == nullptr)
+		impl_->protocols[i] = createProtocolCore(protocol_name);
+		if (impl_->protocols[i] == nullptr)
 		{
-			ULOG_ERROR("CanFdMaster: 节点 #%zu 协议 '%s' 未注册 (可用: 见 protocol 工厂)", i, pname.c_str());
+			ULOG_ERROR("CanFdMaster: 节点 #%zu 协议 '%s' 未注册 (可用: 见 protocol 工厂)", i, protocol_name.c_str());
 			failCleanup();
 			return false;
 		}
-		if (!impl_->proto[i]->ratio_valid(spec.ratio))
+		if (!impl_->protocols[i]->isRatioValid(spec.ratio))
 		{
-			ULOG_ERROR("CanFdMaster: 节点 #%zu ratio=%.3f 不符协议 '%s' 语义", i, spec.ratio, pname.c_str());
+			ULOG_ERROR("CanFdMaster: 节点 #%zu ratio=%.3f 不符协议 '%s' 语义", i, spec.ratio, protocol_name.c_str());
 			failCleanup();
 			return false;
 		}
-		if (!impl_->proto[i]->id_valid(spec.id))
+		if (!impl_->protocols[i]->isNodeIdValid(spec.id))
 		{
-			ULOG_ERROR("CanFdMaster: 节点 #%zu id=0x%02X 不符协议 '%s' id 域", i, spec.id, pname.c_str());
+			ULOG_ERROR("CanFdMaster: 节点 #%zu id=0x%02X 不符协议 '%s' id 域", i, spec.id, protocol_name.c_str());
 			failCleanup();
 			return false;
 		}
-		const auto kind = impl_->proto[i]->kind();
+		const auto kind = impl_->protocols[i]->kind();
 		if (kind == unistackbot_protocol::ProtocolKind::kActuator)
 		{
-			if (sname.empty())
+			if (statemachine_name.empty())
 			{
-				ULOG_ERROR("CanFdMaster: 执行器节点 #%zu (协议 '%s') 缺状态机名", i, pname.c_str());
+				ULOG_ERROR("CanFdMaster: 执行器节点 #%zu (协议 '%s') 缺状态机名", i, protocol_name.c_str());
 				failCleanup();
 				return false;
 			}
-			impl_->safety[i] = createNodeSafety(sname);
+			const auto family = [](const std::string & key)
+			{
+				const std::size_t end = key.find_last_not_of("0123456789");
+				if (end == std::string::npos)
+				{
+					return std::string{};
+				}
+				return key.substr(0, end + 1);
+			};
+			if (family(protocol_name) != family(statemachine_name))
+			{
+				ULOG_ERROR("CanFdMaster: protocol '%s' and state machine '%s' differ in family", protocol_name.c_str(), statemachine_name.c_str());
+				failCleanup();
+				return false;
+			}
+			impl_->safety[i] = createNodeSafety(statemachine_name);
 			if (impl_->safety[i] == nullptr)
 			{
-				ULOG_ERROR("CanFdMaster: 节点 #%zu 状态机 '%s' 未注册", i, sname.c_str());
+				ULOG_ERROR("CanFdMaster: 节点 #%zu 状态机 '%s' 未注册", i, statemachine_name.c_str());
 				failCleanup();
 				return false;
 			}
 		}
 		else
 		{
-			if (!sname.empty())
+			if (!statemachine_name.empty())
 			{
-				ULOG_ERROR("CanFdMaster: 传感器节点 #%zu 不允许状态机 ('%s')", i, sname.c_str());
+				ULOG_ERROR("CanFdMaster: 传感器节点 #%zu 不允许状态机 ('%s')", i, statemachine_name.c_str());
 				failCleanup();
 				return false;
 			}
 			// 泵侧传感器调度未实现 (2026-10-28 审核修: safety 留空但 txOne/意图/快照
 			// 无条件解引用 → 首拍 SIGSEGV; serial 同款诚实 fail-fast 优于带雷运行)
-			ULOG_ERROR("CanFdMaster: 传感器节点 #%zu (协议 '%s') —— CAN 主站泵侧传感器调度未实现, 拒绝", i, pname.c_str());
+			ULOG_ERROR("CanFdMaster: 传感器节点 #%zu (协议 '%s') —— CAN 主站泵侧传感器调度未实现, 拒绝", i, protocol_name.c_str());
 			failCleanup();
 			return false;
 		}
 		// 帧长域校验: CAN 数据段 ≤64B (协议 frame_len 超 = 协议非 CAN 形态)
-		if (impl_->proto[i]->framespec().frame_len == 0 || impl_->proto[i]->framespec().frame_len > kMaxCanData)
+		if (impl_->protocols[i]->frameSpec().frame_len == 0 || impl_->protocols[i]->frameSpec().frame_len > kMaxCanData)
 		{
-			ULOG_ERROR("CanFdMaster: 节点 #%zu 协议 '%s' frame_len=%zu 非 CAN 形态 (1..64)", i, pname.c_str(), impl_->proto[i]->framespec().frame_len);
+			ULOG_ERROR("CanFdMaster: 节点 #%zu 协议 '%s' frame_len=%zu 非 CAN 形态 (1..64)", i, protocol_name.c_str(), impl_->protocols[i]->frameSpec().frame_len);
 			failCleanup();
 			return false;
 		}
 	}
 	// 交换通道装配期定容 (R-a)
-	impl_->cmd_ch.init(n, NodeCommand{});
-	impl_->state_ch.init(n, NodeSnapshot{});
+	impl_->command_channel.init(n, NodeCommand{});
+	impl_->state_channel.init(n, NodeSnapshot{});
 
 	// ── socket 装配 (设计 §2 五选项; 校验先于此 = 配置错误不碰硬件) ──
 	{
 		std::string sock_err;
-		impl_->sock = openCanSocket(cfg, sock_err);
-		if (impl_->sock < 0)
+		impl_->socket_fd = openCanSocket(config, sock_err);
+		if (impl_->socket_fd < 0)
 		{
 			ULOG_ERROR("CanFdMaster: %s", sock_err.c_str());
 			failCleanup();
@@ -410,8 +433,11 @@ tx 帧头——任一撞车 = 静默互吃帧/命令错送, 装配期拒绝。
 	}
 
 	impl_->stop_flag.store(false);
-	impl_->quick_stop_flag.store(false);
-	impl_->fault_clear_flag.store(false);
+	impl_->drive_stop.reset();
+	impl_->observed_stop_epoch = 0;
+	impl_->recovery_epoch = unistackbot_bus::DriveStop::kNoRequest;
+	impl_->invalidated_command_sequence = 0;
+	impl_->command_cutoff_ns = 0;
 	impl_->bus_off = false;
 	impl_->cycle = 0;
 	impl_->last_cmd_seq = 0;
@@ -430,8 +456,8 @@ tx 帧头——任一撞车 = 静默互吃帧/命令错送, 装配期拒绝。
 	catch (const std::system_error & e)
 	{
 		ULOG_ERROR("CanFdMaster: 总线线程创建失败: %s", e.what());
-		::close(impl_->sock);
-		impl_->sock = -1;
+		::close(impl_->socket_fd);
+		impl_->socket_fd = -1;
 		failCleanup();
 		return false;
 	}
@@ -444,10 +470,10 @@ tx 帧头——任一撞车 = 静默互吃帧/命令错送, 装配期拒绝。
 
 void CanFdMaster::busLoopMain()
 {
-	unistackbot_common::rt_tune::apply(impl_->cfg.cpu_affinity, impl_->cfg.thread_priority, 0, "canfd_bus");
+	unistackbot_common::rt_tune::apply(impl_->config.cpu_affinity, impl_->config.thread_priority, 0, "canfd_bus");
 
-	const std::size_t n = impl_->cfg.nodes.size();
-	const std::int64_t period_ns = static_cast<std::int64_t>(kNsPerSec / impl_->cfg.rate_hz);
+	const std::size_t n = impl_->config.nodes.size();
+	const std::int64_t period_ns = static_cast<std::int64_t>(kNsPerSec / impl_->config.rate_hz);
 	timing_.reset(period_ns);
 	/*
 排空帧数硬上限 (P4): 2×节点数 + 余量。期望每拍 n 帧回显; 上限防坏节点
@@ -458,66 +484,84 @@ void CanFdMaster::busLoopMain()
 
 	while (!impl_->stop_flag.load())
 	{
-		// ── 清故障闩锁 (serial 同款: FAULT 节点置请求; 无人 FAULT 自熄) ──
-		if (impl_->fault_clear_flag.load())
+		rxDrain(drain_cap);
+		const std::uint64_t stop_epoch = impl_->drive_stop.epoch();
+		if (stop_epoch != impl_->observed_stop_epoch)
 		{
-			bool any_fault = false;
-			for (std::size_t k = 0; k < n; ++k)
+			impl_->observed_stop_epoch = stop_epoch;
+			impl_->recovery_epoch = unistackbot_bus::DriveStop::kNoRequest;
+			impl_->invalidated_command_sequence = impl_->command_channel.seq();
+			std::fill(impl_->clear_sent_sequence.begin(), impl_->clear_sent_sequence.end(), unistackbot_bus::DriveStop::kNoRequest);
+			for (auto & safety : impl_->safety)
 			{
-				if (impl_->safety[k]->state() == NeutralState::kFault)
+				if (safety)
 				{
-					impl_->safety[k]->request_fault_clear();
-					any_fault = true;
+					safety->clearRequests();
+					safety->acknowledgeFaultClear();
 				}
 			}
+		}
+		const std::uint64_t clear_epoch = impl_->drive_stop.takeClear();
+		if (clear_epoch == stop_epoch && !impl_->bus_off)
+		{
+			impl_->recovery_epoch = clear_epoch;
+			for (auto & safety : impl_->safety)
+			{
+				if (safety)
+				{
+					safety->requestFaultClear();
+				}
+			}
+		}
+		if (impl_->recovery_epoch == stop_epoch)
+		{
+			const bool any_fault = std::any_of(
+				impl_->safety.begin(), impl_->safety.end(),
+				[](const auto & safety)
+				{
+					return safety && safety->state() == NeutralState::kFault;
+				});
 			if (!any_fault)
 			{
-				impl_->fault_clear_flag.store(false);
+				impl_->invalidated_command_sequence = impl_->command_channel.seq();
+				// seq() 只是轮询提示；发布中的帧可能在序号可见前已交换。
+				impl_->command_cutoff_ns = clockNowNs();
+				impl_->drive_stop.recover(stop_epoch);
+				impl_->recovery_epoch = unistackbot_bus::DriveStop::kNoRequest;
 			}
 		}
 
-		/*
-── 意图请求转发 (serial 同款: FAULT 入口失效 enable / 守卫拒绝保持 /
-	急停压制) ──
-		*/
-		if (!impl_->quick_stop_flag.load())
+		if (!impl_->drive_stop.isLatched())
 		{
 			for (std::size_t k = 0; k < n; ++k)
 			{
-				std::uint8_t want = impl_->intent[k].load();
-				if (want == 0)
+				std::uint64_t pending = impl_->intent[k].load();
+				const std::uint64_t intent = unistackbot_bus::DriveStop::intentValue(pending, stop_epoch);
+				if (intent == 0)
 				{
 					continue;
 				}
-				const NeutralState st = impl_->safety[k]->state();
-				if (want == 1 && st == NeutralState::kFault)
+				const NeutralState node_state = impl_->safety[k]->state();
+				if (intent == 1 && node_state == NeutralState::kFault)
 				{
-					impl_->intent[k].store(0);
+					(void)impl_->intent[k].compare_exchange_strong(pending, 0);
 					continue;
 				}
-				want = impl_->intent[k].load();
-				if (want == 0)
+				if (intent == 1)
 				{
-					continue;
-				}
-				if (want == 1)
-				{
-					if (st == NeutralState::kReady)
+					if (node_state == NeutralState::kReady)
 					{
-						impl_->safety[k]->request_enable();
-						impl_->intent[k].store(0);
+						impl_->safety[k]->requestEnable();
+						(void)impl_->intent[k].compare_exchange_strong(pending, 0);
 					}
 				}
-				else if (st != NeutralState::kUnknown)
+				else if (node_state != NeutralState::kUnknown)
 				{
-					impl_->safety[k]->request_disable();
-					impl_->intent[k].store(0);
+					impl_->safety[k]->requestDisable();
+					(void)impl_->intent[k].compare_exchange_strong(pending, 0);
 				}
 			}
 		}
-
-		// ── rxDrain: 非阻塞排空 (上一拍命令的回显 + 错误帧) ──
-		rxDrain(drain_cap);
 
 		/*
 ── 状态机推进: 反馈喂 NodeSafety + 清故障握手确认 (同线程零交接)。
@@ -527,15 +571,15 @@ void CanFdMaster::busLoopMain()
 		{
 			// 陈旧节点同跳 (2026-10-28 审核修: 原来只挡 never-seen——见过反馈后静默的
 			// 节点仍被旧帧喂状态机/意图锚定秒级旧 setpoint; 陈旧 = 信念撤销语义一致)
-			if (impl_->last_seen_cycle[k] == kNeverSeen || impl_->cycle - impl_->last_seen_cycle[k] > impl_->cfg.stale_cycles)
+			if (impl_->last_seen_cycle[k] == kNeverSeen || impl_->cycle - impl_->last_seen_cycle[k] > impl_->config.stale_cycles)
 			{
 				continue;
 			}
 			NodeSafety & ns = *impl_->safety[k];
-			ns.update(impl_->fb[k]);
-			if (ns.fault_clear_requested() && ns.last_feedback().error_raw == 0u)
+			ns.update(impl_->feedback_frames[k]);
+			if (ns.isFaultClearRequested() && impl_->recovery_epoch == impl_->drive_stop.epoch() && impl_->snap[k].sequence > impl_->clear_sent_sequence[k] && ns.lastFeedback().error_raw == 0u)
 			{
-				ns.confirm_fault_cleared();
+				ns.confirmFaultCleared();
 			}
 		}
 
@@ -569,19 +613,19 @@ BUSOFF 挂起期停 TX (设计 §4: BUSOFF → 本地急停旗 + 停 TX; RESTART
 
 void CanFdMaster::rxDrain(std::size_t cap)
 {
-	const std::size_t n = impl_->cfg.nodes.size();
+	const std::size_t n = impl_->config.nodes.size();
 	bool capped = false;
 	for (std::size_t got = 0; got < cap; ++got)
 	{
 		iovec iov{};
-		iov.iov_base = impl_->rx_buf;
-		iov.iov_len = sizeof(impl_->rx_buf);
+		iov.iov_base = impl_->rx_frame_storage;
+		iov.iov_len = sizeof(impl_->rx_frame_storage);
 		msghdr msg{};
 		msg.msg_iov = &iov;
 		msg.msg_iovlen = 1;
 		msg.msg_control = impl_->rx_control;
 		msg.msg_controllen = sizeof(impl_->rx_control);
-		const ssize_t r = recvmsg(impl_->sock, &msg, MSG_DONTWAIT);
+		const ssize_t r = recvmsg(impl_->socket_fd, &msg, MSG_DONTWAIT);
 		if (r < 0)
 		{
 			break; // EAGAIN (排空) 或瞬时错——下拍再试, 无帧不报警 (心跳看门狗负责发现)
@@ -604,8 +648,8 @@ void CanFdMaster::rxDrain(std::size_t cap)
 		{
 			continue; // 垃圾长度 (驱动异常), 丢弃计数走 err 路径之下不掩盖
 		}
-		const can_frame * cf = reinterpret_cast<const can_frame *>(impl_->rx_buf);
-		const std::uint32_t can_id = (r == 16) ? cf->can_id : reinterpret_cast<const canfd_frame *>(impl_->rx_buf)->can_id;
+		const can_frame * classic_frame = reinterpret_cast<const can_frame *>(impl_->rx_frame_storage);
+		const std::uint32_t can_id = (r == 16) ? classic_frame->can_id : reinterpret_cast<const canfd_frame *>(impl_->rx_frame_storage)->can_id;
 		// 错误帧分流 (CAN_ERR_FLAG 位): BUSOFF/RESTARTED 两根线 + 计数记账
 		if ((can_id & CAN_ERR_FLAG) != 0u)
 		{
@@ -614,6 +658,7 @@ void CanFdMaster::rxDrain(std::size_t cap)
 			{
 				telemetry_.busoff_events.fetch_add(1, std::memory_order_relaxed);
 				impl_->bus_off = true;
+				impl_->drive_stop.latch();
 			}
 			if ((can_id & CAN_ERR_RESTARTED) != 0u)
 			{
@@ -628,14 +673,14 @@ void CanFdMaster::rxDrain(std::size_t cap)
 			telemetry_.rx_nofit.fetch_add(1, std::memory_order_relaxed);
 			continue;
 		}
-		const std::uint8_t * data = (r == 16) ? cf->data : reinterpret_cast<const canfd_frame *>(impl_->rx_buf)->data;
-		const std::size_t dlen = (r == 16) ? cf->can_dlc : reinterpret_cast<const canfd_frame *>(impl_->rx_buf)->len;
-		if (!impl_->proto[i]->decode(data, dlen, impl_->rx_fb, impl_->cfg.nodes[i].ratio))
+		const std::uint8_t * data = (r == 16) ? classic_frame->data : reinterpret_cast<const canfd_frame *>(impl_->rx_frame_storage)->data;
+		const std::size_t dlen = (r == 16) ? classic_frame->can_dlc : reinterpret_cast<const canfd_frame *>(impl_->rx_frame_storage)->len;
+		if (!impl_->protocols[i]->decode(data, dlen, impl_->decoded_feedback, impl_->config.nodes[i].ratio))
 		{
 			telemetry_.rx_rejected.fetch_add(1, std::memory_order_relaxed);
 			continue;
 		}
-		impl_->fb[i] = impl_->rx_fb;
+		impl_->feedback_frames[i] = impl_->decoded_feedback;
 		impl_->last_seen_cycle[i] = impl_->cycle;
 		++impl_->snap[i].sequence;
 		impl_->last_rx_ns[i] = static_cast<std::uint64_t>(clockNowNs());
@@ -654,42 +699,43 @@ void CanFdMaster::txOne(std::size_t k)
 命令-回显协议下"不发 = 看门狗饿死", 阶梯六形态必落其一)
 	*/
 	NodeSafety & ns = *impl_->safety[k];
-	if (impl_->quick_stop_flag.load())
+	if (impl_->drive_stop.isLatched() && !(ns.isFaultClearRequested() && impl_->recovery_epoch == impl_->drive_stop.epoch()))
 	{
-		impl_->slot_cmd = ns.safety_stop_command();
+		impl_->slot_command = ns.safetyStopCommand();
 	}
-	else if (ns.fault_clear_requested())
+	else if (ns.isFaultClearRequested() && impl_->recovery_epoch == impl_->drive_stop.epoch())
 	{
-		impl_->slot_cmd = NodeCommand{};
-		impl_->slot_cmd.mode = NodeMode::kClear;
-		impl_->slot_cmd.watchdog_enable = true;
+		impl_->slot_command = NodeCommand{};
+		impl_->slot_command.mode = NodeMode::kClear;
+		impl_->slot_command.watchdog_enable = true;
 	}
-	else if (ns.enable_requested())
+	else if (ns.isEnableRequested())
 	{
-		impl_->slot_cmd = ns.enable_command();
+		impl_->slot_command = ns.enableCommand();
 	}
-	else if (ns.disable_requested())
+	else if (ns.isDisableRequested())
 	{
-		impl_->slot_cmd = ns.disable_command();
+		impl_->slot_command = ns.disableCommand();
 	}
 	else
 	{
-		if (impl_->cmd_ch.seq() != impl_->last_cmd_seq)
+		if (impl_->command_channel.seq() != impl_->last_cmd_seq)
 		{
-			uint64_t rseq = 0;
-			if (impl_->cmd_ch.read(impl_->cmd.data(), impl_->cmd.size(), rseq, &cmd_publish_ns_))
+			uint64_t received_sequence = 0;
+			if (impl_->command_channel.read(impl_->commands.data(), impl_->commands.size(), received_sequence, &cmd_publish_ns_))
 			{
-				impl_->last_cmd_seq = rseq;
+				impl_->last_cmd_seq = received_sequence;
 			}
 		}
-		if (impl_->cmd_ch.frameKind(impl_->last_cmd_seq) != SpscExchangeBuffer<NodeCommand>::FrameKind::kLive)
+		if (impl_->last_cmd_seq <= impl_->invalidated_command_sequence || cmd_publish_ns_ <= impl_->command_cutoff_ns ||
+			impl_->command_channel.frameKind(impl_->last_cmd_seq) != SpscExchangeBuffer<NodeCommand>::FrameKind::kLive)
 		{
-			impl_->slot_cmd = ns.idle_command(); // 安全怠速 (达妙=锚定阻尼 MIT)
+			impl_->slot_command = ns.idleCommand(); // 安全怠速 (达妙=锚定阻尼 MIT)
 		}
 		else
 		{
-			const auto & node = impl_->cfg.nodes[k];
-			const auto & candidate = impl_->cmd[k];
+			const auto & node = impl_->config.nodes[k];
+			const auto & candidate = impl_->commands[k];
 			const bool invalid = !node.acceptsGains(candidate.kp, candidate.kd);
 			if (invalid)
 			{
@@ -697,39 +743,39 @@ void CanFdMaster::txOne(std::size_t k)
 			}
 			if (timing_.expired(clockNowNs(), cmd_publish_ns_) || invalid)
 			{
-				impl_->slot_cmd = impl_->last_sent[k];
-				if (impl_->slot_cmd.mode != NodeMode::kRun)
+				impl_->slot_command = impl_->last_sent[k];
+				if (impl_->slot_command.mode != NodeMode::kRun)
 				{
-					impl_->slot_cmd = ns.idle_command();
+					impl_->slot_command = ns.idleCommand();
 				}
-				impl_->slot_cmd.speed = impl_->slot_cmd.tau = 0.0;
+				impl_->slot_command.speed = impl_->slot_command.tau = 0.0;
 				if (invalid || node.dynamic_gains)
 				{
-					impl_->slot_cmd.kp = node.default_kp;
-					impl_->slot_cmd.kd = node.default_kd;
+					impl_->slot_command.kp = node.default_kp;
+					impl_->slot_command.kd = node.default_kd;
 				}
 			}
 			else
 			{
-				impl_->slot_cmd = impl_->cmd[k];
+				impl_->slot_command = impl_->commands[k];
 			}
 		}
 	}
 
-	const NodeSpec & spec = impl_->cfg.nodes[k];
-	std::size_t fn = impl_->proto[k]->encode(impl_->tx_payload, sizeof(impl_->tx_payload), impl_->slot_cmd, spec.id, spec.ratio);
-	if (fn == 0)
+	const NodeSpec & spec = impl_->config.nodes[k];
+	std::size_t frame_length = impl_->protocols[k]->encode(impl_->tx_payload, sizeof(impl_->tx_payload), impl_->slot_command, spec.id, spec.ratio);
+	if (frame_length == 0)
 	{
 		/*
 encode 拒收 (非有限/kd=0 等): 计 tx_failed 不 return——P1 红线下仍须发帧,
 回退安全怠速 (该帧协议必收: idle 形态由状态机产出, 无非法值)
 		*/
 		telemetry_.tx_failed.fetch_add(1, std::memory_order_relaxed);
-		impl_->slot_cmd = ns.idle_command();
-		// fn 覆写为回退帧长度 (2026-10-28 审核修: 原 fn=0 带进帧组装 →
+		impl_->slot_command = ns.idleCommand();
+		// frame_length 覆写为回退帧长度 (2026-10-28 审核修: 原 frame_length=0 带进帧组装 →
 		// can_dlc=0 空帧替代 idle, P1 红线静默失效)
-		fn = impl_->proto[k]->encode(impl_->tx_payload, sizeof(impl_->tx_payload), impl_->slot_cmd, spec.id, spec.ratio);
-		if (fn == 0)
+		frame_length = impl_->protocols[k]->encode(impl_->tx_payload, sizeof(impl_->tx_payload), impl_->slot_command, spec.id, spec.ratio);
+		if (frame_length == 0)
 		{
 			return; // idle 也拒 (协议彻底不符)——放弃本节点本拍, 计数已立
 		}
@@ -739,18 +785,22 @@ encode 拒收 (非有限/kd=0 等): 计 tx_failed 不 return——P1 红线下�
 帧组装: frame_len ≤8 → can_frame (经典); >8 → canfd_frame (双模裁决,
 v1 消费者达妙恒经典)。write 返回 ≠ 帧上总线 = 已交内核 qdisc (仲裁硬件做)。
 	*/
-	if (fn <= 8)
+	if (frame_length <= 8)
 	{
-		can_frame cf{};
-		cf.can_id = spec.can_send_id;
-		cf.can_dlc = static_cast<std::uint8_t>(fn);
-		std::memcpy(cf.data, impl_->tx_payload, fn);
+		can_frame classic_frame{};
+		classic_frame.can_id = spec.can_send_id;
+		classic_frame.can_dlc = static_cast<std::uint8_t>(frame_length);
+		std::memcpy(classic_frame.data, impl_->tx_payload, frame_length);
 		timing_.tx(clockNowNs(), impl_->last_cmd_seq, cmd_publish_ns_);
-		if (::write(impl_->sock, &cf, sizeof(cf)) == static_cast<ssize_t>(sizeof(cf)))
+		if (::write(impl_->socket_fd, &classic_frame, sizeof(classic_frame)) == static_cast<ssize_t>(sizeof(classic_frame)))
 		{
-			if (impl_->slot_cmd.mode != NodeMode::kClear)
+			if (impl_->slot_command.mode != NodeMode::kClear)
 			{
-				impl_->last_sent[k] = impl_->slot_cmd;
+				impl_->last_sent[k] = impl_->slot_command;
+			}
+			else
+			{
+				impl_->clear_sent_sequence[k] = impl_->snap[k].sequence;
 			}
 			telemetry_.tx_frames.fetch_add(1, std::memory_order_relaxed);
 		}
@@ -761,17 +811,21 @@ v1 消费者达妙恒经典)。write 返回 ≠ 帧上总线 = 已交内核 qdis
 	}
 	else
 	{
-		canfd_frame fdf{};
-		fdf.can_id = spec.can_send_id;
-		fdf.len = static_cast<std::uint8_t>(fn);
-		fdf.flags = CANFD_BRS; // FD 帧数据段速率切换 (BRS 不置 = 全程仲裁速率, 慢 4~10 倍)
-		std::memcpy(fdf.data, impl_->tx_payload, fn);
+		canfd_frame fd_frame{};
+		fd_frame.can_id = spec.can_send_id;
+		fd_frame.len = static_cast<std::uint8_t>(frame_length);
+		fd_frame.flags = CANFD_BRS; // FD 帧数据段速率切换 (BRS 不置 = 全程仲裁速率, 慢 4~10 倍)
+		std::memcpy(fd_frame.data, impl_->tx_payload, frame_length);
 		timing_.tx(clockNowNs(), impl_->last_cmd_seq, cmd_publish_ns_);
-		if (::write(impl_->sock, &fdf, sizeof(fdf)) == static_cast<ssize_t>(sizeof(fdf)))
+		if (::write(impl_->socket_fd, &fd_frame, sizeof(fd_frame)) == static_cast<ssize_t>(sizeof(fd_frame)))
 		{
-			if (impl_->slot_cmd.mode != NodeMode::kClear)
+			if (impl_->slot_command.mode != NodeMode::kClear)
 			{
-				impl_->last_sent[k] = impl_->slot_cmd;
+				impl_->last_sent[k] = impl_->slot_command;
+			}
+			else
+			{
+				impl_->clear_sent_sequence[k] = impl_->snap[k].sequence;
 			}
 			telemetry_.tx_frames.fetch_add(1, std::memory_order_relaxed);
 		}
@@ -789,17 +843,17 @@ void CanFdMaster::canfdPublishAggregate()
 	bool any = false;
 	for (const auto & s : impl_->snap)
 	{
-		const NeutralState st = s.state;
+		const NeutralState node_state = s.state;
 		if (!any)
 		{
-			agg = st;
+			agg = node_state;
 			any = true;
 			continue;
 		}
-		if (st == NeutralState::kFault || (st == NeutralState::kQuickStop && agg != NeutralState::kFault) ||
-			(st == NeutralState::kUnknown && agg != NeutralState::kFault && agg != NeutralState::kQuickStop))
+		if (node_state == NeutralState::kFault || (node_state == NeutralState::kQuickStop && agg != NeutralState::kFault) ||
+			(node_state == NeutralState::kUnknown && agg != NeutralState::kFault && agg != NeutralState::kQuickStop))
 		{
-			agg = st;
+			agg = node_state;
 		}
 	}
 	impl_->worst_state_cache.store(static_cast<std::uint8_t>(any ? agg : NeutralState::kUnknown), std::memory_order_release);
@@ -807,18 +861,18 @@ void CanFdMaster::canfdPublishAggregate()
 
 void CanFdMaster::publishSnapshot()
 {
-	const std::size_t n = impl_->cfg.nodes.size();
+	const std::size_t n = impl_->config.nodes.size();
 	for (std::size_t i = 0; i < n; ++i)
 	{
 		auto & sample = impl_->snap[i];
-		const bool fresh = impl_->last_rx_ns[i] != 0 && impl_->last_seen_cycle[i] != kNeverSeen && impl_->cycle - impl_->last_seen_cycle[i] <= impl_->cfg.stale_cycles;
-		sample.fb = impl_->fb[i];
+		const bool fresh = impl_->last_rx_ns[i] != 0 && impl_->last_seen_cycle[i] != kNeverSeen && impl_->cycle - impl_->last_seen_cycle[i] <= impl_->config.stale_cycles;
+		sample.feedback = impl_->feedback_frames[i];
 		sample.stamp_ns = impl_->last_rx_ns[i];
 		sample.valid = fresh;
 		sample.state = fresh ? impl_->safety[i]->state() : NeutralState::kUnknown;
 	}
 	canfdPublishAggregate();
-	impl_->state_ch.publish(impl_->snap);
+	impl_->state_channel.publish(impl_->snap);
 }
 
 // ───────────────────────── 生命周期 / 交换 / 意图 ─────────────────────────
@@ -835,24 +889,24 @@ void CanFdMaster::stop()
 		impl_->cycle_thread.join();
 	}
 	running_.store(false);
-	if (impl_->sock >= 0)
+	if (impl_->socket_fd >= 0)
 	{
-		::close(impl_->sock);
-		impl_->sock = -1;
+		::close(impl_->socket_fd);
+		impl_->socket_fd = -1;
 	}
 }
 
-void CanFdMaster::publish_cmd(const NodeCommand * cmds, std::size_t n)
+void CanFdMaster::publishCommand(const NodeCommand * cmds, std::size_t n)
 {
-	impl_->cmd_ch.publish(cmds, n);
+	impl_->command_channel.publish(cmds, n);
 }
 
-bool CanFdMaster::take_state(std::vector<NodeSnapshot> & out)
+bool CanFdMaster::takeState(std::vector<NodeSnapshot> & out)
 {
 	// R2 契约 (2026-11-04 A批): true = 自本调用方上次取到后有新发布——
 	// 同一快照重读返回 false (旧实现 readLastFrame==kLive 在首帧后恒 true)
 	uint64_t seq = 0;
-	if (!impl_->state_ch.read(out.data(), out.size(), seq))
+	if (!impl_->state_channel.read(out.data(), out.size(), seq))
 	{
 		return false;
 	}
@@ -864,22 +918,18 @@ bool CanFdMaster::take_state(std::vector<NodeSnapshot> & out)
 	return true;
 }
 
-void CanFdMaster::quick_stop()
+void CanFdMaster::quickStop()
 {
-	impl_->quick_stop_flag.store(true);
-	for (std::size_t k = 0; k < impl_->cfg.nodes.size(); ++k)
-	{
-		impl_->intent[k].store(0); // 意图旗失效 (急停不被挂起 enable 静默撤销)
-	}
+	impl_->drive_stop.latch();
 }
 
 void CanFdMaster::enable(std::uint8_t node_id)
 {
-	for (std::size_t k = 0; k < impl_->cfg.nodes.size(); ++k)
+	for (std::size_t k = 0; k < impl_->config.nodes.size(); ++k)
 	{
-		if (impl_->cfg.nodes[k].id == node_id)
+		if (impl_->config.nodes[k].id == node_id)
 		{
-			impl_->intent[k].store(1);
+			impl_->drive_stop.postIntent(impl_->intent[k], 1);
 			return;
 		}
 	}
@@ -887,24 +937,24 @@ void CanFdMaster::enable(std::uint8_t node_id)
 
 void CanFdMaster::disable(std::uint8_t node_id)
 {
-	for (std::size_t k = 0; k < impl_->cfg.nodes.size(); ++k)
+	for (std::size_t k = 0; k < impl_->config.nodes.size(); ++k)
 	{
-		if (impl_->cfg.nodes[k].id == node_id)
+		if (impl_->config.nodes[k].id == node_id)
 		{
-			impl_->intent[k].store(2);
+			impl_->drive_stop.postIntent(impl_->intent[k], 2);
 			return;
 		}
 	}
 }
 
-void CanFdMaster::fault_clear()
+void CanFdMaster::clearFault()
 {
-	impl_->fault_clear_flag.store(true);
+	impl_->drive_stop.requestClear();
 }
 
 NeutralState CanFdMaster::state() const
 {
-	// FIX-4b: state() 读泵发布的原子聚合——不再读 state_ch (SPSC 单读者=take_state)
+	// FIX-4b: state() 读泵发布的原子聚合——不再读 state_channel (SPSC 单读者=takeState)
 	return static_cast<NeutralState>(impl_->worst_state_cache.load(std::memory_order_acquire));
 }
 
