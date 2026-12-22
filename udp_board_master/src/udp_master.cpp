@@ -138,6 +138,11 @@ bool UdpMaster::start(const MasterConfig & cfg)
 	{
 		return false;
 	}
+	if (!cfg.gpios.empty())
+	{
+		ULOG_ERROR("UdpMaster: GPIO dispatch is unsupported");
+		return false;
+	}
 	if (!timing_.configure(cfg, timingCapabilities()))
 	{
 		return false;

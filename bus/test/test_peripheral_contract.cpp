@@ -2,6 +2,8 @@
 #include "unistackbot_canfd/canfd_master.hpp"
 #include "unistackbot_protocol/protocol_factory.hpp"
 #include "unistackbot_serial/serial_master.hpp"
+#include "unistackbot_udp_board/board_assembly.hpp"
+#include "unistackbot_udp_board/udp_master.hpp"
 
 #include <cstdio>
 #include <memory>
@@ -116,6 +118,27 @@ int main()
 			return 4;
 		}
 	}
+	raw.bus = "udp";
+	raw.endpoint = "127.0.0.1:29836:29837";
+	raw.rate_hz = 500;
+	raw.joints.push_back({"arm", {{"slot_kind", "arm_head"}, {"slot_bus", "0"}, {"slot_motor", "0"}}});
+	if (!unistackbot_udp_board::configureUdpBoard(raw, resolved, error) || resolved.config.gpios.size() != 1)
+	{
+		return 5;
+	}
+	const auto & udp_gpio = resolved.config.gpios.front();
+	if (udp_gpio.name != raw.gpios.front().name || udp_gpio.command_interfaces != raw.gpios.front().command_interfaces || udp_gpio.state_interfaces != raw.gpios.front().state_interfaces ||
+		udp_gpio.params != raw.gpios.front().params)
+	{
+		return 6;
+	}
+	unistackbot_udp_board::UdpMaster udp;
+	config.gpios = raw.gpios;
+	if (can.start(config) || serial.start(config) || udp.start(resolved.config) || can.running() || serial.running())
+	{
+		return 7;
+	}
+	std::puts("PASS CAN, Serial and UDP reject GPIO configuration; UDP assembly preserves GPIO resources");
 	std::puts("PASS CAN and Serial reject peripheral codecs; topology and default GPIO calls preserve caller state");
 	return 0;
 }

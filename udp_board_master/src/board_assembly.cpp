@@ -315,6 +315,7 @@ bool configureUdpBoard(const unistackbot_bus::RawBusSpec & raw, unistackbot_bus:
 		return false;
 	}
 	cfg.sensors = raw.sensors;
+	cfg.gpios = raw.gpios;
 	BoardAssembly board;
 	if (!parseBoardParams(raw.bus_params, board, error))
 	{
