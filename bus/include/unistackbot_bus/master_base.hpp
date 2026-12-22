@@ -92,6 +92,57 @@ struct SensorSnapshot
 	std::uint64_t stamp_ns = 0;
 };
 
+struct RawGpioSpec
+{
+	std::string name;
+	std::vector<std::string> command_interfaces;
+	std::vector<std::string> state_interfaces;
+	std::unordered_map<std::string, std::string> params;
+};
+
+struct GpioCommand
+{
+	std::vector<double> values;
+};
+
+struct GpioSnapshot
+{
+	std::vector<double> values;
+	bool valid = false;
+	std::uint64_t stamp_ns = 0;
+	std::uint64_t sequence = 0;
+};
+
+enum class BusFaultSeverity : std::uint8_t
+{
+	kOk = 0,
+	kDegraded = 1,
+	kFault = 2,
+	kFatal = 3,
+};
+
+enum class BusErrorCategory : std::uint8_t
+{
+	kNone = 0,
+	kLinkDown,
+	kTimeout,
+	kProtocolError,
+	kTransportError,
+	kOverrun,
+	kConfigError,
+};
+
+struct BusHealthSnapshot
+{
+	BusFaultSeverity severity = BusFaultSeverity::kOk;
+	BusErrorCategory category = BusErrorCategory::kNone;
+	std::uint32_t raw_code = 0;
+	std::uint64_t error_count = 0;
+	std::uint64_t last_error_ns = 0;
+	bool stop_latched = false;
+};
+static_assert(std::is_trivially_copyable_v<BusHealthSnapshot>);
+
 // 总线段装配配置 (组合根从机器配置读入; 按总线分段)
 // 名字解析四规则 (fail-fast): 节点级非空→覆写 / 空→回退段级 / 两者皆空→start 拒 /
 // 工厂未知名→拒并列可用名。kind 交叉校验: 执行器协议节点 statemachine 必填,
@@ -164,6 +215,7 @@ struct MasterConfig
 	double board_feedback_timeout_s = 0.5;
 	std::unordered_map<std::string, std::string> bus_params;
 	std::vector<RawSensorSpec> sensors;
+	std::vector<RawGpioSpec> gpios;
 	double command_timeout_s = 0.0; // 0: automatic, negative: offline opt-out
 	TimingMode timing_mode = TimingMode::kDetached;
 };
@@ -192,6 +244,7 @@ struct RawBusSpec
 	std::unordered_map<std::string, std::string> bus_params;
 	std::vector<RawJointSpec> joints;
 	std::vector<RawSensorSpec> sensors;
+	std::vector<RawGpioSpec> gpios;
 };
 
 // 装配器产出：物理节点表 + 逻辑关节到物理槽映射 + 每物理槽默认禁动策略
@@ -293,6 +346,23 @@ public:
 	{
 		(void)out;
 		return false;
+	}
+
+	// GPIO channels use declaration order. Implementations fill caller-owned storage without resizing.
+	virtual void publishGpio(const std::vector<GpioCommand> & commands)
+	{
+		(void)commands;
+	}
+	[[nodiscard]] virtual bool takeGpio(std::vector<GpioSnapshot> & out)
+	{
+		(void)out;
+		return false;
+	}
+
+	// Independent of device state. Supports concurrent diagnostic readers.
+	[[nodiscard]] virtual BusHealthSnapshot busHealth() const
+	{
+		return {};
 	}
 
 	// 安全面: 急停原子旗 (下一拍生效, 各段按协议广播停)

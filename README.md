@@ -104,6 +104,7 @@ bash canfd_master/test/run_canfd_test.sh vcan0 vcan0
 
 - [RS-485 / 串口主站设计](docs/bus/rs485_master_design.md)
 - [SocketCAN / CAN-FD 主站设计](docs/bus/socketcan_master_design.md)
+- [总线健康与外设契约](docs/bus/bus_health_and_peripherals.md)
 - [UDP 内部总线协议与架构论证](docs/bus/udp_internal_bus_argument.md)
 - [时钟同步与时间戳设计](docs/bus/timesync_design.md)
 - [EtherCAT 主站预研设计](docs/bus/ethercat_master_design.md)（当前工厂键占位预留）

@@ -77,6 +77,7 @@ public:
 	void disable(std::uint8_t node_id) override;
 	void clearFault() override;
 	[[nodiscard]] unistackbot_statemachine::NeutralState state() const override;
+	[[nodiscard]] unistackbot_bus::BusHealthSnapshot busHealth() const override;
 	[[nodiscard]] unistackbot_bus::ParamStatus readParameter(std::uint8_t, std::uint32_t, std::uint64_t &, int) override
 	{
 		return unistackbot_bus::ParamStatus::kUnsupported;
@@ -85,9 +86,6 @@ public:
 	{
 		return unistackbot_bus::ParamStatus::kUnsupported;
 	}
-
-	// 单节点安全状态机只读访问 (测试消费; 使能/断使能/清故障经意图接口)
-	[[nodiscard]] const unistackbot_statemachine::NodeSafety & nodeSafety(std::size_t index) const;
 
 	[[nodiscard]] Telemetry telemetry() const
 	{

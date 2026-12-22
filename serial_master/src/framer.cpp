@@ -25,9 +25,13 @@ void Framer::compact()
 	}
 }
 
-std::size_t Framer::push(const std::uint8_t * data, std::size_t n, ExtractedFrame * out, std::size_t max_out)
+std::size_t Framer::push(const std::uint8_t * data, std::size_t n, ExtractedFrame * out, std::size_t max_out, bool * discarded_bytes)
 {
 	std::size_t produced = 0;
+	if (discarded_bytes != nullptr)
+	{
+		*discarded_bytes = n > sizeof(buf_) - len_;
+	}
 	// 追加输入 (超过容量截断——防呆, 正常水位远低于界)
 	for (std::size_t i = 0; i < n && len_ < sizeof(buf_); ++i)
 	{
@@ -50,6 +54,10 @@ std::size_t Framer::push(const std::uint8_t * data, std::size_t n, ExtractedFram
 		}
 		if (!found)
 		{
+			if (discarded_bytes != nullptr && len_ > 1)
+			{
+				*discarded_bytes = true;
+			}
 			// 无帧头: 保留末 1 字节 (可能为帧头首字节), 丢弃其余
 			const std::uint8_t last = (len_ > 0) ? buf_[len_ - 1] : 0;
 			buf_[0] = last;
@@ -59,6 +67,10 @@ std::size_t Framer::push(const std::uint8_t * data, std::size_t n, ExtractedFram
 		// 帧头前有垃圾: 丢弃
 		if (scan > 0)
 		{
+			if (discarded_bytes != nullptr)
+			{
+				*discarded_bytes = true;
+			}
 			std::memmove(buf_, buf_ + scan, len_ - scan);
 			len_ -= scan;
 			scan = 0;

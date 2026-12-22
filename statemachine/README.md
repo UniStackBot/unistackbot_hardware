@@ -34,7 +34,7 @@ unistackbot_protocol ← unistackbot_statemachine (本包) ← unistackbot_bus �
 
 ## 测试
 
-**122 cases 全绿**（nodeSafety 37 + cia402 40 + dm_safety 45；g++ 直编零 ROS；经工厂创建、基类指针驱动——多态即骨架用法）：
+**122 cases 全绿**（NodeSafety 37 + cia402 40 + dm_safety 45；g++ 直编零 ROS；经工厂创建、基类指针驱动——多态即骨架用法）：
 工厂（未知名拒绝/清单）/ 四态推进 + FAULT 粘性 / 清故障握手（request→confirm，
 error 未清时 confirm 无效）/ 使能守卫与锚定（防跳变：用最新实测位 + 先验增益）/
 断使能命令 / 意图请求守卫（OFFLINE/FAULT 拒绝、故障自动清使能请求）。

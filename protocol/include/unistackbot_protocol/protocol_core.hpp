@@ -77,6 +77,7 @@ enum class ProtocolKind : std::uint8_t
 {
 	kActuator = 0,
 	kSensor = 1,
+	kGpio = 2,
 };
 
 // 协议内芯最小接口 (纯 codec 轴, 4 方法; 三面的完整形状与延后清单见架构文档 §2.1/§2.3)。

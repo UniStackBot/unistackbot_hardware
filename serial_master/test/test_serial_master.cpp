@@ -44,6 +44,8 @@
 
 using CmdFrame = std::vector<unistackbot_protocol::NodeCommand>;
 using StateFrame = std::vector<unistackbot_bus::NodeSnapshot>;
+using unistackbot_bus::BusErrorCategory;
+using unistackbot_bus::BusFaultSeverity;
 using unistackbot_bus::MasterBase;
 using unistackbot_bus::MasterConfig;
 using unistackbot_protocol::NodeCommand;
@@ -280,7 +282,7 @@ void testPtyFreshness()
 	close(fd);
 }
 
-// 写失败注入包装器 (FakeTransport 本体不动): 前 fail_next_writes 次 write 返回 -1
+// Inject errno independently into the nonblocking read and write paths.
 class FlakyWriteTransport final : public unistackbot_serial::IoTransport
 {
 public:
@@ -289,17 +291,32 @@ public:
 	}
 
 	std::atomic<std::size_t> fail_next_writes{0};
+	std::atomic<int> read_error{0};
+	std::atomic<int> write_error{0};
 
 	ssize_t read(std::uint8_t * buf, std::size_t cap) override
 	{
+		const int error = read_error.load();
+		if (error != 0)
+		{
+			errno = error;
+			return -1;
+		}
 		return inner_->read(buf, cap);
 	}
 
 	ssize_t write(const uint8_t * buf, std::size_t n) override
 	{
+		const int error = write_error.load();
+		if (error != 0)
+		{
+			errno = error;
+			return -1;
+		}
 		if (fail_next_writes > 0)
 		{
 			--fail_next_writes;
+			errno = EAGAIN;
 			return -1;
 		}
 		return inner_->write(buf, n);
@@ -428,10 +445,15 @@ int main(int argc, char ** argv)
 
 	// ④b 坏帧拒收: corrupt 旋钮 (载荷字节翻转 → CRC 拒)
 	const auto rej0 = m->telemetry().rx_rejected;
+	const auto before_crc = m->busHealth();
 	fake_raw->set_corrupt_next_response();
 	std::this_thread::sleep_for(std::chrono::milliseconds(80));
 	check(m->telemetry().rx_rejected > rej0, "corrupt frame rejected");
 	check(m->state() == NeutralState::kEnabled, "state survives corrupt frame");
+	const auto crc_error = m->busHealth();
+	check(
+		crc_error.error_count > before_crc.error_count && crc_error.severity == BusFaultSeverity::kDegraded && crc_error.category == BusErrorCategory::kProtocolError && crc_error.raw_code == 0,
+		"P35 CRC error is a degraded bus diagnostic");
 
 	// ④c 分片应答: fragment 旋钮 (劈两半跨拍; framer 拼接不锁死不丢同步)
 	fake_raw->set_fragment_next_response(5);
@@ -471,6 +493,7 @@ int main(int argc, char ** argv)
 		{
 			return motor2->respond(in, n, out);
 		});
+	auto close_signal = fake2->closeSignal();
 	auto flaky = std::make_unique<FlakyWriteTransport>(std::move(fake2));
 	FlakyWriteTransport * flaky_raw = flaky.get();
 	SerialMaster m2;
@@ -482,6 +505,29 @@ int main(int argc, char ** argv)
 	const auto tl2 = m2.telemetry();
 	check(tl2.tx_failed >= 5, "tx failures counted");
 	check(tl2.tx_frames > tl2.tx_failed, "tx resumed after failures");
+	auto waitForLinkDown = [&](int error)
+	{
+		for (int poll = 0; poll < 100; ++poll)
+		{
+			const auto health = m2.busHealth();
+			if (health.severity == BusFaultSeverity::kFatal && health.category == BusErrorCategory::kLinkDown && health.raw_code == static_cast<std::uint32_t>(error))
+			{
+				return true;
+			}
+			std::this_thread::sleep_for(std::chrono::milliseconds(2));
+		}
+		return false;
+	};
+	const auto before_link_down = m2.busHealth();
+	flaky_raw->read_error.store(ENODEV);
+	check(waitForLinkDown(ENODEV), "P35 serial read ENODEV is fatal with native errno");
+	flaky_raw->read_error.store(0);
+	flaky_raw->write_error.store(EIO);
+	check(waitForLinkDown(EIO), "P35 serial write EIO is fatal with native errno");
+	check(!close_signal->load() && m2.running() && !m2.busHealth().stop_latched, "P35 serial fatal observation leaves transport and stop state unchanged");
+	const auto fatal = m2.busHealth();
+	flaky_raw->write_error.store(0);
+	check(fatal.error_count > before_link_down.error_count && fatal.last_error_ns > before_link_down.last_error_ns, "P35 serial fatal events update bus history");
 	m2.stop();
 
 	// ⑨ 重启: stop 释放 transport、start 复位 quickStop 闩锁与泵态

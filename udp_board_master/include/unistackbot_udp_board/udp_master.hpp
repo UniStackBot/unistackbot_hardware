@@ -33,6 +33,7 @@
  * endpoint: "dest_ip:dest_port[:bind_port]" (bind 缺省 = dest_port)。
  */
 #include "sp_latest/spsc_exchange_buffer.hpp" // D1 FIX-4b: 槽所有权 CAS 交接 (无数据竞争)
+#include "unistackbot_bus/bus_health.hpp"
 #include "unistackbot_bus/bus_timing.hpp"
 #include "unistackbot_bus/drive_stop.hpp"
 #include "unistackbot_bus/master_base.hpp"
@@ -75,6 +76,7 @@ public:
 	void disable(std::uint8_t node_id) override;
 	void clearFault() override;
 	[[nodiscard]] unistackbot_statemachine::NeutralState state() const override;
+	[[nodiscard]] unistackbot_bus::BusHealthSnapshot busHealth() const override;
 
 	[[nodiscard]] unistackbot_bus::ParamStatus readParameter(std::uint8_t, std::uint32_t, std::uint64_t &, int) override
 	{
@@ -145,6 +147,7 @@ private:
 	std::atomic<bool> running_{false};
 	// ── 意图邮箱 (A批 R6: 外部线程只写此处; 泵消费后清零) ──
 	unistackbot_bus::DriveStop drive_stop_;
+	unistackbot_bus::BusHealthTracker health_;
 	std::array<std::atomic<std::uint64_t>, 64> intents_{};
 	std::atomic<std::uint64_t> tx_failed_{0};
 	// ── 泵发布的观测快照 (外部只读) ──

@@ -127,6 +127,7 @@ ssize_t TermiosTransport::read(std::uint8_t * buf, std::size_t cap)
 {
 	if (fd_ < 0)
 	{
+		errno = EBADF;
 		return -1;
 	}
 	const ssize_t n = ::read(fd_, buf, cap);
@@ -141,6 +142,7 @@ ssize_t TermiosTransport::write(const std::uint8_t * buf, std::size_t n)
 {
 	if (fd_ < 0)
 	{
+		errno = EBADF;
 		return -1;
 	}
 	return ::write(fd_, buf, n);

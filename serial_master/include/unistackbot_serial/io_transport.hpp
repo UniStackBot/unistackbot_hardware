@@ -7,7 +7,7 @@
 #include <sys/types.h>
 
 // IoTransport —— 串口骨架的传输层接口 (只管字节, 协议词汇零出现)。
-// 全部非阻塞语义: read 有多少读多少 (无数据返回 0), write 全量尽力 (返回写入数)。
+// 失败返回 -1 并设置 errno。全部非阻塞语义: read 有多少读多少 (无数据返回 0), write 全量尽力 (返回写入数)。
 // 实现: TermiosTransport (真串口) / FakeTransport (测试/假从站)。
 // 参考: DynamixelSDK PortHandler (timeout 归 transport 的先例——本最小集不引入超时,
 // 时序归泵线程)。

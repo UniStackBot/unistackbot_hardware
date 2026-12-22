@@ -29,6 +29,8 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+using unistackbot_bus::BusErrorCategory;
+using unistackbot_bus::BusFaultSeverity;
 using unistackbot_bus::MasterConfig;
 using unistackbot_bus::NodeSnapshot;
 using unistackbot_bus::NodeSpec;
@@ -286,16 +288,34 @@ int main(int argc, char ** argv)
 
 	if (std::string_view(master_if).substr(0, 4) == "vcan")
 	{
+		const auto before_injection = m.busHealth();
+		check(sendCanError(master_if, CAN_ERR_PROT), "P35 inject ordinary vCAN protocol error");
+		spin(10);
+		const auto protocol_error = m.busHealth();
+		check(
+			protocol_error.severity == BusFaultSeverity::kDegraded && protocol_error.category == BusErrorCategory::kProtocolError && protocol_error.raw_code == CAN_ERR_PROT &&
+				protocol_error.error_count > before_injection.error_count && protocol_error.last_error_ns >= before_injection.last_error_ns && !protocol_error.stop_latched,
+			"P35 ordinary CAN error is diagnostic only");
 		const auto previous = m.telemetry().busoff_events;
 		check(sendCanError(master_if, CAN_ERR_BUSOFF), "P0-3 inject vCAN bus-off");
 		spin(30);
 		const auto stopped_tx = m.telemetry().tx_frames;
 		spin(25);
 		check(m.telemetry().busoff_events == previous + 1 && m.telemetry().tx_frames == stopped_tx, "P0-3 CAN bus-off suspends TX");
+		const auto bus_off_health = m.busHealth();
+		check(
+			bus_off_health.severity == BusFaultSeverity::kFault && bus_off_health.category == BusErrorCategory::kLinkDown && bus_off_health.raw_code == CAN_ERR_BUSOFF &&
+				bus_off_health.error_count > protocol_error.error_count && bus_off_health.last_error_ns > protocol_error.last_error_ns && bus_off_health.stop_latched,
+			"P35 BUSOFF health");
 		m.clearFault();
 		spin(20);
 		check(sendCanError(master_if, CAN_ERR_RESTARTED), "P0-3 inject vCAN restart");
 		spin(40);
+		const auto restarted = m.busHealth();
+		check(
+			restarted.severity <= BusFaultSeverity::kDegraded && restarted.category != BusErrorCategory::kLinkDown && restarted.error_count >= bus_off_health.error_count &&
+				restarted.last_error_ns >= bus_off_health.last_error_ns && restarted.stop_latched,
+			"P35 restarted clears link fault while keeping history and latch");
 		check(m.telemetry().tx_frames > stopped_tx && motor1.velocity_torque == 0x7ff7ffu, "P0-3 CAN restart only sends safe frames");
 		m.publishCommand(stopped_target);
 		spin(40);
@@ -317,9 +337,16 @@ int main(int argc, char ** argv)
 	check(states(m)[0].state == NeutralState::kReady, "重启后 FakeMotor 回显恢复");
 
 	// ---- [故障] force_err → FAULT 粘性 → clearFault 握手 ----
+	const auto before_motor_fault = m.busHealth();
 	motor1.set_force_err(0x8); // 过压
 	spin(200);
-	check(states(m)[0].state == NeutralState::kFault, "err=8 → kFault");
+	const auto motor_fault = states(m)[0];
+	check(motor_fault.state == NeutralState::kFault, "err=8 → kFault");
+	const auto motor_fault_bus_health = m.busHealth();
+	check(
+		motor_fault.feedback.error_raw == 0x8 && motor_fault_bus_health.severity <= BusFaultSeverity::kDegraded && motor_fault_bus_health.category != BusErrorCategory::kProtocolError &&
+			motor_fault_bus_health.raw_code != motor_fault.feedback.error_raw && motor_fault_bus_health.error_count >= before_motor_fault.error_count,
+		"P35 motor error stays in the device snapshot");
 	motor1.set_force_err(0); // 电机侧恢复干净
 	spin(200);
 	check(states(m)[0].state == NeutralState::kFault, "FAULT 粘性 (不自动恢复)");

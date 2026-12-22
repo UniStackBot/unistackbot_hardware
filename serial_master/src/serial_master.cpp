@@ -1,6 +1,7 @@
 #include "rt_tune/rt_tune.hpp"
 #include "sp_latest/spsc_exchange_buffer.hpp"
 #include "ulog/ulog.hpp"
+#include "unistackbot_bus/bus_health.hpp"
 #include "unistackbot_bus/drive_stop.hpp"
 #include "unistackbot_bus/master_factory.hpp"
 #include "unistackbot_protocol/protocol_factory.hpp"
@@ -10,6 +11,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <system_error>
 #include <thread>
 
@@ -19,6 +21,9 @@ namespace
 {
 constexpr std::uint64_t kNeverSeen = UINT64_MAX;
 
+using unistackbot_bus::BusErrorCategory;
+using unistackbot_bus::BusFaultSeverity;
+using unistackbot_bus::BusHealthSnapshot;
 using unistackbot_bus::MasterConfig;
 using unistackbot_bus::NodeSnapshot;
 using unistackbot_protocol::NodeCommand;
@@ -68,6 +73,7 @@ struct SerialMaster::Impl
 	std::atomic<bool> stop_flag{false};
 	// 代次取消在途恢复，截止序号和发布时间同时阻止陈旧目标复活。
 	unistackbot_bus::DriveStop drive_stop;
+	unistackbot_bus::BusHealthTracker health;
 	std::uint64_t observed_stop_epoch = 0;
 	std::uint64_t recovery_epoch = unistackbot_bus::DriveStop::kNoRequest;
 	std::uint64_t invalidated_command_sequence = 0;
@@ -126,11 +132,6 @@ void SerialMaster::attachTransport(std::unique_ptr<IoTransport> io)
 	}
 }
 
-const NodeSafety & SerialMaster::nodeSafety(std::size_t index) const
-{
-	return *impl_->cycle_state.safety[index];
-}
-
 bool SerialMaster::start(const MasterConfig & config)
 {
 	for (const auto & node : config.nodes)
@@ -146,6 +147,11 @@ bool SerialMaster::start(const MasterConfig & config)
 	impl_->state_last_seq = 0;
 	if (impl_->started.load())
 	{
+		return false;
+	}
+	if (!config.gpios.empty())
+	{
+		ULOG_ERROR("SerialMaster: GPIO dispatch is unsupported");
 		return false;
 	}
 	if (!timing_.configure(config, timingCapabilities()))
@@ -236,12 +242,12 @@ bool SerialMaster::start(const MasterConfig & config)
 			failCleanup();
 			return false;
 		}
-		const bool actuator = impl_->protocols[i]->kind() == unistackbot_protocol::ProtocolKind::kActuator;
-		if (!actuator)
+		const auto kind = impl_->protocols[i]->kind();
+		if (kind != unistackbot_protocol::ProtocolKind::kActuator)
 		{
-			// 传感器节点: 泵侧调度未实现 (触发器=第一个真实传感器), 拒绝装配——
-			// 诚实 fail-fast 优于带雷运行 (2026-10-21 审查 P0)
-			ULOG_ERROR("SerialMaster: 节点 #%zu (id 0x%02X) 协议 '%s' 为传感器——传感器调度未实现, 当前拒绝", i, spec.id, protocol_name.c_str());
+			ULOG_ERROR(
+				"SerialMaster: node #%zu (id 0x%02X) protocol '%s': %s dispatch is unsupported", i, spec.id, protocol_name.c_str(),
+				kind == unistackbot_protocol::ProtocolKind::kGpio ? "GPIO" : "sensor");
 			failCleanup();
 			return false;
 		}
@@ -335,6 +341,7 @@ bool SerialMaster::start(const MasterConfig & config)
 	}
 	impl_->stop_flag.store(false);
 	impl_->drive_stop.reset();
+	impl_->health.reset();
 	impl_->observed_stop_epoch = 0;
 	impl_->recovery_epoch = unistackbot_bus::DriveStop::kNoRequest;
 	impl_->invalidated_command_sequence = 0;
@@ -453,12 +460,14 @@ void SerialMaster::busLoopMain()
 		{
 			std::int64_t target = base + static_cast<std::int64_t>(k) * period_ns / static_cast<std::int64_t>(n);
 			// ── 追帧跳过纪律: 逾期超一个时隙即跳未来, 绝不补发 ──
-			const std::int64_t behind = clockNowNs() - target;
+			const std::int64_t now = clockNowNs();
+			const std::int64_t behind = now - target;
 			if (behind > slot_ns)
 			{
 				const std::uint64_t skip = static_cast<std::uint64_t>(behind / slot_ns) + 1;
 				target += static_cast<std::int64_t>(skip) * slot_ns;
 				timing_.skip(skip);
+				impl_->health.recordError(BusFaultSeverity::kDegraded, BusErrorCategory::kOverrun, 0, now);
 				telemetry_.skipped_slots.fetch_add(skip, std::memory_order_relaxed);
 			}
 			sleepUntilNs(target);
@@ -501,6 +510,7 @@ void SerialMaster::runSlot(std::size_t k)
 		}
 		else
 		{
+			recordTransportError(written < 0 ? errno : 0);
 			telemetry_.tx_failed.fetch_add(1, std::memory_order_relaxed);
 		}
 	}
@@ -605,25 +615,39 @@ void SerialMaster::resolveSlotCmd(std::size_t k)
 	}
 }
 
+void SerialMaster::recordTransportError(int error)
+{
+	const bool link_down = error == ENODEV || error == EIO || error == EBADF;
+	const auto severity = link_down ? BusFaultSeverity::kFatal : BusFaultSeverity::kDegraded;
+	const auto category = link_down ? BusErrorCategory::kLinkDown : BusErrorCategory::kTransportError;
+	impl_->health.recordError(severity, category, error, clockNowNs());
+}
+
 void SerialMaster::drainAndDecode()
 {
 	while (true)
 	{
-		if (impl_->io->bytesAvailable() == 0)
+		const ssize_t received_bytes = impl_->io->read(impl_->working_buffers.rx_chunk, sizeof(impl_->working_buffers.rx_chunk));
+		if (received_bytes <= 0)
 		{
+			if (received_bytes < 0)
+			{
+				recordTransportError(errno);
+			}
 			break;
 		}
-		const ssize_t r = impl_->io->read(impl_->working_buffers.rx_chunk, sizeof(impl_->working_buffers.rx_chunk));
-		if (r <= 0)
+		bool discarded_bytes = false;
+		const std::size_t produced =
+			impl_->cycle_state.framer.push(impl_->working_buffers.rx_chunk, static_cast<std::size_t>(received_bytes), impl_->working_buffers.rx_frames, kRxBurst, &discarded_bytes);
+		if (discarded_bytes)
 		{
-			break;
+			impl_->health.recordError(BusFaultSeverity::kDegraded, BusErrorCategory::kProtocolError, 0, clockNowNs());
 		}
-		const std::size_t produced = impl_->cycle_state.framer.push(impl_->working_buffers.rx_chunk, static_cast<std::size_t>(r), impl_->working_buffers.rx_frames, kRxBurst);
 		for (std::size_t f = 0; f < produced; ++f)
 		{
 			classifyFrame(impl_->working_buffers.rx_frames[f]);
 		}
-		if (static_cast<std::size_t>(r) < sizeof(impl_->working_buffers.rx_chunk))
+		if (static_cast<std::size_t>(received_bytes) < sizeof(impl_->working_buffers.rx_chunk))
 		{
 			break;
 		}
@@ -634,6 +658,7 @@ void SerialMaster::classifyFrame(const ExtractedFrame & frame)
 {
 	if (!impl_->protocols[0]->decode(frame.bytes, frame.len, impl_->working_buffers.decoded_feedback, impl_->config.nodes[0].ratio)) // 探路取 node_id 定槽 (契约: id 解码不依赖 ratio)
 	{
+		impl_->health.recordError(BusFaultSeverity::kDegraded, BusErrorCategory::kProtocolError, 0, clockNowNs());
 		telemetry_.rx_rejected.fetch_add(1, std::memory_order_relaxed);
 		return;
 	}
@@ -646,6 +671,7 @@ void SerialMaster::classifyFrame(const ExtractedFrame & frame)
 	// Only a successful decode with the actual node's protocol can renew health.
 	if (!impl_->protocols[i]->decode(frame.bytes, frame.len, impl_->working_buffers.decoded_feedback, impl_->config.nodes[i].ratio))
 	{
+		impl_->health.recordError(BusFaultSeverity::kDegraded, BusErrorCategory::kProtocolError, 0, clockNowNs());
 		telemetry_.rx_rejected.fetch_add(1, std::memory_order_relaxed);
 		return;
 	}
@@ -763,6 +789,14 @@ bool SerialMaster::takeState(std::vector<NodeSnapshot> & out)
 void SerialMaster::quickStop()
 {
 	impl_->drive_stop.latch();
+}
+
+BusHealthSnapshot SerialMaster::busHealth() const
+{
+	auto snapshot = impl_->health.snapshot();
+	// Read the authoritative latch even when no pump cycle has run since quickStop().
+	snapshot.stop_latched = impl_->drive_stop.isLatched();
+	return snapshot;
 }
 
 void SerialMaster::enable(std::uint8_t node_id)

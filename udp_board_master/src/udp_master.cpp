@@ -20,6 +20,9 @@
 
 namespace unistackbot_udp_board
 {
+using unistackbot_bus::BusErrorCategory;
+using unistackbot_bus::BusFaultSeverity;
+using unistackbot_bus::BusHealthSnapshot;
 using unistackbot_bus::MasterConfig;
 using unistackbot_bus::NodeSnapshot;
 using unistackbot_protocol::NodeCommand;
@@ -120,6 +123,10 @@ bool UdpMaster::sendFrame(const std::uint8_t * data, std::size_t size)
 		return true;
 	}
 	const int error = written < 0 ? errno : 0;
+	const bool link_down = error == ENETUNREACH || error == ENETDOWN;
+	const auto severity = link_down ? BusFaultSeverity::kFault : BusFaultSeverity::kDegraded;
+	const auto category = link_down ? BusErrorCategory::kLinkDown : BusErrorCategory::kTransportError;
+	health_.recordError(severity, category, error, nowNs());
 	tx_failed_.fetch_add(1, std::memory_order_relaxed);
 	ULOG_WARN_THROTTLE_MS(1000, "UdpMaster: sendto failed (errno=%d, sent=%zd expected=%zu)", error, written, size);
 	return false;
@@ -283,6 +290,7 @@ bool UdpMaster::start(const MasterConfig & cfg)
 	last_state_seq_ = 0;
 	prev_fresh_ = false;
 	drive_stop_.reset();
+	health_.reset();
 	observed_stop_epoch_ = 0;
 	recovery_epoch_ = unistackbot_bus::DriveStop::kNoRequest;
 	command_cutoff_ns_ = 0;
@@ -342,6 +350,7 @@ void UdpMaster::pumpMain()
 		if (reanchorPumpDeadline(now, period_ns, next_ns))
 		{
 			timing_.skip(1);
+			health_.recordError(BusFaultSeverity::kDegraded, BusErrorCategory::kOverrun, 0, now);
 		}
 		next_ns += period_ns;
 
@@ -408,22 +417,37 @@ void UdpMaster::pumpMain()
 			const ssize_t received_bytes = recvfrom(socket_fd_, scratch_, sizeof(scratch_), MSG_DONTWAIT, reinterpret_cast<sockaddr *>(&from), &flen);
 			if (received_bytes < 0)
 			{
-				break; // EAGAIN: 排空完成
+				const int error = errno;
+				if (error != EAGAIN && error != EWOULDBLOCK)
+				{
+					health_.recordError(BusFaultSeverity::kDegraded, BusErrorCategory::kTransportError, error, nowNs());
+				}
+				break;
 			}
 			if (received_bytes != static_cast<ssize_t>(sizeof(rx_)))
 			{
+				health_.recordError(BusFaultSeverity::kDegraded, BusErrorCategory::kProtocolError, 0, nowNs());
 				continue; // 短包/超长: 拒收, 不覆盖, 继续排空
 			}
 			if (from.sin_addr.s_addr != board_addr_.sin_addr.s_addr || from.sin_port != board_addr_.sin_port)
 			{
+				health_.recordError(BusFaultSeverity::kDegraded, BusErrorCategory::kProtocolError, 0, nowNs());
 				continue; // 陌生来源: 拒收, 不覆盖, 继续排空
 			}
 			std::memcpy(rx_, scratch_, sizeof(rx_)); // 合格字节提交 (仅此刻写 rx_)
 			have = true;
 		}
 		const bool received = have && unistackbot_protocol::decodeBoardResponseV2(rx_, sizeof(rx_), layout_, unistackbot_protocol::kRunResponseId, feedback_frames_.data(), node_count_);
+		if (have && !received)
+		{
+			health_.recordError(BusFaultSeverity::kDegraded, BusErrorCategory::kProtocolError, 0, nowNs());
+		}
 		if (received)
 		{
+			if (!prev_fresh_ && health_.snapshot().category == BusErrorCategory::kTimeout)
+			{
+				health_.clearActiveFault();
+			}
 			last_rx_ns_.store(now, std::memory_order_relaxed); // 仅合格新反馈推进
 			rx_count_.fetch_add(1, std::memory_order_relaxed);
 			// D1-R2: 聚合用原三层规则 (kFault > kQuickStop > kUnknown > 首节点态)
@@ -533,6 +557,7 @@ void UdpMaster::pumpMain()
 		const bool feedback_fresh = last_rx != 0u && now - last_rx < feedback_timeout_ns_;
 		if (!feedback_fresh && prev_fresh_)
 		{
+			health_.recordError(BusFaultSeverity::kFault, BusErrorCategory::kTimeout, 0, nowNs());
 			for (std::size_t i = 0; i < node_count_; ++i)
 			{
 				snapshots_[i].state = NeutralState::kUnknown;
@@ -733,6 +758,14 @@ void UdpMaster::postIntent(std::uint8_t node_id, std::uint64_t intent)
 			return;
 		}
 	}
+}
+
+BusHealthSnapshot UdpMaster::busHealth() const
+{
+	auto snapshot = health_.snapshot();
+	// Read the authoritative latch even when no pump cycle has run since quickStop().
+	snapshot.stop_latched = drive_stop_.isLatched();
+	return snapshot;
 }
 
 void UdpMaster::enable(std::uint8_t node_id)

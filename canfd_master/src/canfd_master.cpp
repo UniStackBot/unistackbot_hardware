@@ -1,6 +1,7 @@
 #include "rt_tune/rt_tune.hpp"
 #include "sp_latest/spsc_exchange_buffer.hpp"
 #include "ulog/ulog.hpp"
+#include "unistackbot_bus/bus_health.hpp"
 #include "unistackbot_bus/drive_stop.hpp"
 #include "unistackbot_bus/master_factory.hpp"
 #include "unistackbot_canfd/canfd_master.hpp"
@@ -26,6 +27,9 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+using unistackbot_bus::BusErrorCategory;
+using unistackbot_bus::BusFaultSeverity;
+using unistackbot_bus::BusHealthSnapshot;
 using unistackbot_bus::MasterConfig;
 using unistackbot_bus::NodeSnapshot;
 using unistackbot_bus::NodeSpec;
@@ -192,6 +196,7 @@ struct CanFdMaster::Impl
 	std::atomic<bool> stop_flag{false};
 	// 代次取消在途恢复，截止序号和发布时间同时阻止陈旧目标复活。
 	unistackbot_bus::DriveStop drive_stop;
+	unistackbot_bus::BusHealthTracker health;
 	std::uint64_t observed_stop_epoch = 0;
 	std::uint64_t recovery_epoch = unistackbot_bus::DriveStop::kNoRequest;
 	std::uint64_t invalidated_command_sequence = 0;
@@ -229,11 +234,6 @@ CanFdMaster::~CanFdMaster()
 	stop();
 }
 
-const NodeSafety & CanFdMaster::nodeSafety(std::size_t index) const
-{
-	return *impl_->safety[index];
-}
-
 // ───────────────────────── start: 装配 + 校验 ─────────────────────────
 
 bool CanFdMaster::start(const MasterConfig & config)
@@ -250,6 +250,11 @@ bool CanFdMaster::start(const MasterConfig & config)
 	impl_->state_last_seq = 0;
 	if (impl_->started.load())
 	{
+		return false;
+	}
+	if (!config.gpios.empty())
+	{
+		ULOG_ERROR("CanFdMaster: GPIO dispatch is unsupported");
 		return false;
 	}
 	if (!timing_.configure(config, timingCapabilities()))
@@ -396,15 +401,7 @@ tx 帧头——任一撞车 = 静默互吃帧/命令错送, 装配期拒绝。
 		}
 		else
 		{
-			if (!statemachine_name.empty())
-			{
-				ULOG_ERROR("CanFdMaster: 传感器节点 #%zu 不允许状态机 ('%s')", i, statemachine_name.c_str());
-				failCleanup();
-				return false;
-			}
-			// 泵侧传感器调度未实现 (2026-10-28 审核修: safety 留空但 txOne/意图/快照
-			// 无条件解引用 → 首拍 SIGSEGV; serial 同款诚实 fail-fast 优于带雷运行)
-			ULOG_ERROR("CanFdMaster: 传感器节点 #%zu (协议 '%s') —— CAN 主站泵侧传感器调度未实现, 拒绝", i, protocol_name.c_str());
+			ULOG_ERROR("CanFdMaster: node #%zu protocol '%s': %s dispatch is unsupported", i, protocol_name.c_str(), kind == unistackbot_protocol::ProtocolKind::kGpio ? "GPIO" : "sensor");
 			failCleanup();
 			return false;
 		}
@@ -434,6 +431,7 @@ tx 帧头——任一撞车 = 静默互吃帧/命令错送, 装配期拒绝。
 
 	impl_->stop_flag.store(false);
 	impl_->drive_stop.reset();
+	impl_->health.reset();
 	impl_->observed_stop_epoch = 0;
 	impl_->recovery_epoch = unistackbot_bus::DriveStop::kNoRequest;
 	impl_->invalidated_command_sequence = 0;
@@ -604,6 +602,7 @@ BUSOFF 挂起期停 TX (设计 §4: BUSOFF → 本地急停旗 + 停 TX; RESTART
 		{
 			next = clockNowNs();
 			timing_.skip(1);
+			impl_->health.recordError(BusFaultSeverity::kDegraded, BusErrorCategory::kOverrun, 0, next);
 			telemetry_.skipped_cycles.fetch_add(1, std::memory_order_relaxed);
 		}
 		sleepUntilNs(next);
@@ -628,7 +627,12 @@ void CanFdMaster::rxDrain(std::size_t cap)
 		const ssize_t r = recvmsg(impl_->socket_fd, &msg, MSG_DONTWAIT);
 		if (r < 0)
 		{
-			break; // EAGAIN (排空) 或瞬时错——下拍再试, 无帧不报警 (心跳看门狗负责发现)
+			const int error = errno;
+			if (error != EAGAIN && error != EWOULDBLOCK)
+			{
+				impl_->health.recordError(BusFaultSeverity::kDegraded, BusErrorCategory::kTransportError, error, clockNowNs());
+			}
+			break;
 		}
 		if (got + 1 == cap)
 		{
@@ -659,10 +663,17 @@ void CanFdMaster::rxDrain(std::size_t cap)
 				telemetry_.busoff_events.fetch_add(1, std::memory_order_relaxed);
 				impl_->bus_off = true;
 				impl_->drive_stop.latch();
+				impl_->health.recordError(BusFaultSeverity::kFault, BusErrorCategory::kLinkDown, can_id & CAN_ERR_MASK, clockNowNs());
 			}
 			if ((can_id & CAN_ERR_RESTARTED) != 0u)
 			{
 				impl_->bus_off = false;
+				impl_->health.clearActiveFault();
+			}
+			const auto other_errors = can_id & CAN_ERR_MASK & ~(CAN_ERR_BUSOFF | CAN_ERR_RESTARTED);
+			if (other_errors != 0)
+			{
+				impl_->health.recordError(BusFaultSeverity::kDegraded, BusErrorCategory::kProtocolError, can_id & CAN_ERR_MASK, clockNowNs());
 			}
 			continue;
 		}
@@ -688,6 +699,7 @@ void CanFdMaster::rxDrain(std::size_t cap)
 	}
 	if (capped)
 	{
+		impl_->health.recordError(BusFaultSeverity::kDegraded, BusErrorCategory::kOverrun, 0, clockNowNs());
 		telemetry_.rx_capped.fetch_add(1, std::memory_order_relaxed); // 排空触顶 (P4: 刷帧总线的诊断线索)
 	}
 }
@@ -792,7 +804,8 @@ v1 消费者达妙恒经典)。write 返回 ≠ 帧上总线 = 已交内核 qdis
 		classic_frame.can_dlc = static_cast<std::uint8_t>(frame_length);
 		std::memcpy(classic_frame.data, impl_->tx_payload, frame_length);
 		timing_.tx(clockNowNs(), impl_->last_cmd_seq, cmd_publish_ns_);
-		if (::write(impl_->socket_fd, &classic_frame, sizeof(classic_frame)) == static_cast<ssize_t>(sizeof(classic_frame)))
+		const ssize_t written = ::write(impl_->socket_fd, &classic_frame, sizeof(classic_frame));
+		if (written == static_cast<ssize_t>(sizeof(classic_frame)))
 		{
 			if (impl_->slot_command.mode != NodeMode::kClear)
 			{
@@ -806,6 +819,9 @@ v1 消费者达妙恒经典)。write 返回 ≠ 帧上总线 = 已交内核 qdis
 		}
 		else
 		{
+			const int error = written < 0 ? errno : 0;
+			const auto category = error == ENOBUFS ? BusErrorCategory::kOverrun : BusErrorCategory::kTransportError;
+			impl_->health.recordError(BusFaultSeverity::kDegraded, category, error, clockNowNs());
 			telemetry_.tx_failed.fetch_add(1, std::memory_order_relaxed); // ENOBUFS = qdisc 溢出 = 循环落后于总线, 与 overrun 同级
 		}
 	}
@@ -817,7 +833,8 @@ v1 消费者达妙恒经典)。write 返回 ≠ 帧上总线 = 已交内核 qdis
 		fd_frame.flags = CANFD_BRS; // FD 帧数据段速率切换 (BRS 不置 = 全程仲裁速率, 慢 4~10 倍)
 		std::memcpy(fd_frame.data, impl_->tx_payload, frame_length);
 		timing_.tx(clockNowNs(), impl_->last_cmd_seq, cmd_publish_ns_);
-		if (::write(impl_->socket_fd, &fd_frame, sizeof(fd_frame)) == static_cast<ssize_t>(sizeof(fd_frame)))
+		const ssize_t written = ::write(impl_->socket_fd, &fd_frame, sizeof(fd_frame));
+		if (written == static_cast<ssize_t>(sizeof(fd_frame)))
 		{
 			if (impl_->slot_command.mode != NodeMode::kClear)
 			{
@@ -831,6 +848,9 @@ v1 消费者达妙恒经典)。write 返回 ≠ 帧上总线 = 已交内核 qdis
 		}
 		else
 		{
+			const int error = written < 0 ? errno : 0;
+			const auto category = error == ENOBUFS ? BusErrorCategory::kOverrun : BusErrorCategory::kTransportError;
+			impl_->health.recordError(BusFaultSeverity::kDegraded, category, error, clockNowNs());
 			telemetry_.tx_failed.fetch_add(1, std::memory_order_relaxed);
 		}
 	}
@@ -921,6 +941,14 @@ bool CanFdMaster::takeState(std::vector<NodeSnapshot> & out)
 void CanFdMaster::quickStop()
 {
 	impl_->drive_stop.latch();
+}
+
+BusHealthSnapshot CanFdMaster::busHealth() const
+{
+	auto snapshot = impl_->health.snapshot();
+	// Read the authoritative latch even when no pump cycle has run since quickStop().
+	snapshot.stop_latched = impl_->drive_stop.isLatched();
+	return snapshot;
 }
 
 void CanFdMaster::enable(std::uint8_t node_id)

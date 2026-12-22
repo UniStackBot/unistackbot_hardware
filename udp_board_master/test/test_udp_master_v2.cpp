@@ -23,6 +23,7 @@
 #include "unistackbot_udp_board/udp_master.hpp"
 
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -37,6 +38,8 @@
 #include <unistd.h>
 
 using namespace unistackbot_protocol;
+using unistackbot_bus::BusErrorCategory;
+using unistackbot_bus::BusFaultSeverity;
 using unistackbot_udp_board::UdpMaster;
 using Neutral = unistackbot_statemachine::NeutralState;
 
@@ -422,6 +425,10 @@ int main()
 		msleep(120);
 		(void)master.takeState(st2);
 		check(st2[0].valid, "畸形包后合法帧照常解码");
+		const auto bad_packet = master.busHealth();
+		check(
+			bad_packet.severity == BusFaultSeverity::kDegraded && bad_packet.category == BusErrorCategory::kProtocolError && bad_packet.error_count > 0,
+			"P35 malformed UDP traffic observed as a protocol error");
 		// 组6: 全拒绝期 (静默+注入垃圾) 无假推进
 		resp.mode.store(Responder::kSilent);
 		msleep(50);
@@ -432,8 +439,18 @@ int main()
 		}
 		msleep(200);
 		check(master.diagnostics().rx_frames == rx_z, "全拒绝序列: rx 零推进");
+		const auto timeout = master.busHealth();
+		check(
+			timeout.severity == BusFaultSeverity::kFault && timeout.category == BusErrorCategory::kTimeout && timeout.raw_code == 0 && timeout.error_count > bad_packet.error_count &&
+				timeout.last_error_ns > bad_packet.last_error_ns && !timeout.stop_latched,
+			"P35 UDP feedback timeout is observable");
 		resp.mode.store(Responder::kEcho);
 		msleep(100);
+		const auto resumed = master.busHealth();
+		check(
+			resumed.severity <= BusFaultSeverity::kDegraded && resumed.category != BusErrorCategory::kTimeout && resumed.error_count >= timeout.error_count &&
+				resumed.last_error_ns >= timeout.last_error_ns,
+			"P35 UDP feedback recovery preserves timeout history");
 	}
 
 	printf("[7] R5 清故障事务: 0x7E 持续 (error=0) 不解锁; 干净复位可完成\n");
@@ -579,6 +596,11 @@ int main()
 		{
 			msleep(40);
 			check(invalid.diagnostics().tx_failed > 0, "P0-5 UDP send failure is visible");
+			const auto failure = invalid.busHealth();
+			check(
+				failure.severity == BusFaultSeverity::kDegraded && failure.category == BusErrorCategory::kTransportError && failure.raw_code == EACCES && failure.error_count > 0 &&
+					failure.last_error_ns > 0 && !failure.stop_latched,
+				"P35 UDP send error exposes errno and leaves the stop latch unchanged");
 			invalid.stop();
 		}
 		else

@@ -66,6 +66,7 @@ public:
 	void disable(std::uint8_t node_id) override;
 	void clearFault() override; // 清故障闩锁 (全节点; 全清后自熄, 见 cpp)
 	[[nodiscard]] unistackbot_statemachine::NeutralState state() const override;
+	[[nodiscard]] unistackbot_bus::BusHealthSnapshot busHealth() const override;
 	[[nodiscard]] unistackbot_bus::ParamStatus readParameter(std::uint8_t, std::uint32_t, std::uint64_t &, int) override
 	{
 		return unistackbot_bus::ParamStatus::kUnsupported;
@@ -74,10 +75,6 @@ public:
 	{
 		return unistackbot_bus::ParamStatus::kUnsupported;
 	}
-
-	// 单节点安全状态机 (外部只读访问; 使能/断使能/清故障经 request_* 方法触发,
-	// 总线线程在下一拍消费请求并生成安全命令)
-	[[nodiscard]] const unistackbot_statemachine::NodeSafety & nodeSafety(std::size_t index) const;
 
 	[[nodiscard]] Telemetry telemetry() const
 	{
@@ -106,6 +103,7 @@ private:
 	void runSlot(std::size_t k);
 	void resolveSlotCmd(std::size_t k);
 	void drainAndDecode();
+	void recordTransportError(int error);
 	void classifyFrame(const ExtractedFrame & frame);
 	[[nodiscard]] std::size_t findNode(std::uint8_t node_id) const;
 	void publishSnapshot();

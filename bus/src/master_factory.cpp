@@ -187,6 +187,7 @@ bool defaultConfigureBus(const RawBusSpec & raw, ResolvedBusTopology & out, std:
 		return false;
 	}
 	cfg.sensors = raw.sensors;
+	cfg.gpios = raw.gpios;
 	if (!number(raw.bus_params, "baudrate", cfg.baudrate, error) || !number(raw.bus_params, "thread_priority", cfg.thread_priority, error) ||
 		!number(raw.bus_params, "cpu_affinity", cfg.cpu_affinity, error) || !number(raw.bus_params, "stale_cycles", cfg.stale_cycles, error))
 	{
