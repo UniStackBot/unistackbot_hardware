@@ -44,3 +44,5 @@ jobs:
           export CXXFLAGS=-Werror
           src/unistackbot_hardware/scripts/build_standalone.sh --common-prefix "$PWD/install" --prefix "$PWD/install"
           src/unistackbot_hardware/scripts/test_offline.sh "$PWD/install"
+          cmake -S src/unistackbot_hardware/examples/minimal_can_motor -B build/minimal_can_motor -DCMAKE_PREFIX_PATH="$PWD/install"
+          cmake --build build/minimal_can_motor

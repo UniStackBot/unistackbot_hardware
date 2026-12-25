@@ -10,6 +10,8 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <ctime>
 #include <string>
@@ -261,7 +263,16 @@ bool CanFdMaster::start(const MasterConfig & config)
 	{
 		return false;
 	}
-	if (config.rate_hz <= 0.0 || config.nodes.empty() || config.endpoint.empty())
+	// rate_hz 边界防护 (与 UdpMaster::start() 同口径): NaN/+Inf、非正值、空端点、
+	// 超 1GHz (period_ns 归零) 与 kNsPerSec/rate ≥ INT64_MAX (极低频强转溢出) 装配期拒绝。
+	if (!std::isfinite(config.rate_hz) || !(config.rate_hz > 0.0) || config.nodes.empty() || config.endpoint.empty() ||
+		config.rate_hz > static_cast<double>(kNsPerSec) ||
+		static_cast<double>(kNsPerSec) / config.rate_hz >= static_cast<double>(INT64_MAX))
+	{
+		return false;
+	}
+	const std::int64_t period_ns = static_cast<std::int64_t>(kNsPerSec / config.rate_hz);
+	if (period_ns <= 0)
 	{
 		return false;
 	}

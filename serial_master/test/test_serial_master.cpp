@@ -37,6 +37,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <thread>
 
 #include <fcntl.h>
@@ -686,6 +687,19 @@ int main(int argc, char ** argv)
 		MasterConfig bad5 = makeCfg();
 		bad5.nodes[1].id = bad5.nodes[0].id;
 		check(!mm->start(bad5), "重复节点 id → 拒");
+		// 拒绝路径: rate_hz 边界防护 (P38, 与 UdpMaster::start() 同口径) ——
+		// NaN/+Inf、极低频溢出、超主频与 2 节点整数时隙归零均须装配期拒绝
+		MasterConfig bad6 = makeCfg();
+		bad6.rate_hz = std::numeric_limits<double>::quiet_NaN();
+		check(!mm->start(bad6), "rate_hz NaN → 拒");
+		bad6.rate_hz = std::numeric_limits<double>::infinity();
+		check(!mm->start(bad6), "rate_hz +Inf → 拒");
+		bad6.rate_hz = 1e-12;
+		check(!mm->start(bad6), "rate_hz 1e-12 (period 溢出 INT64_MAX) → 拒");
+		bad6.rate_hz = 1e9;
+		check(!mm->start(bad6), "rate_hz 1e9 (2 节点 slot_ns==0) → 拒");
+		bad6.rate_hz = 6e8;
+		check(!mm->start(bad6), "rate_hz 6e8 (period_ns==1, slot_ns==0) → 拒");
 		// 宇树段级简写回归: 原形态仍可 start
 		auto mk3 = unistackbot_bus::createMaster("serial");
 		auto * m3 = dynamic_cast<SerialMaster *>(mk3.get());

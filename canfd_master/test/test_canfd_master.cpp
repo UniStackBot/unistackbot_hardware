@@ -22,6 +22,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <limits>
 #include <string_view>
 #include <thread>
 
@@ -156,6 +157,21 @@ int main(int argc, char ** argv)
 		auto config = makeCfg(master_if);
 		config.nodes[0].statemachine = "unitree_im";
 		check(!master.start(config), "P34 reject cross-family CAN protocol/state machine");
+	}
+
+	// ---- [装配] rate_hz 边界防护 (P38, 与 UdpMaster::start() 同口径): 全部拒绝
+	//      路径先于 socket open, 不碰硬件 ----
+	{
+		CanFdMaster m;
+		MasterConfig cfg = makeCfg(master_if);
+		cfg.rate_hz = std::numeric_limits<double>::quiet_NaN();
+		check(!m.start(cfg), "装配: rate_hz NaN 拒绝");
+		cfg.rate_hz = std::numeric_limits<double>::infinity();
+		check(!m.start(cfg), "装配: rate_hz +Inf 拒绝");
+		cfg.rate_hz = 1e-12;
+		check(!m.start(cfg), "装配: rate_hz 1e-12 (period 溢出 INT64_MAX) 拒绝");
+		cfg.rate_hz = 2e9;
+		check(!m.start(cfg), "装配: rate_hz 2e9 (period_ns==0) 拒绝");
 	}
 
 	check(

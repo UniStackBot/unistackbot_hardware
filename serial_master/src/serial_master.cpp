@@ -12,6 +12,8 @@
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
+#include <cmath>
+#include <cstdint>
 #include <system_error>
 #include <thread>
 
@@ -159,7 +161,17 @@ bool SerialMaster::start(const MasterConfig & config)
 	{
 		return false;
 	}
-	if (config.rate_hz <= 0.0 || config.nodes.empty())
+	// rate_hz 边界防护 (与 UdpMaster::start() 同口径): NaN/+Inf、非正值、超 1GHz
+	// (period_ns 归零) 与 kNsPerSec/rate ≥ INT64_MAX (1e-12 级频率强转溢出) 装配期拒绝;
+	// 节点数过多使整数时隙 slot_ns == 0 → 循环里 behind / slot_ns 除零, 同样拒绝。
+	if (!std::isfinite(config.rate_hz) || !(config.rate_hz > 0.0) || config.nodes.empty() ||
+		config.rate_hz > static_cast<double>(kNsPerSec) ||
+		static_cast<double>(kNsPerSec) / config.rate_hz >= static_cast<double>(INT64_MAX))
+	{
+		return false;
+	}
+	const std::int64_t period_ns = static_cast<std::int64_t>(kNsPerSec / config.rate_hz);
+	if (period_ns <= 0 || period_ns / static_cast<std::int64_t>(config.nodes.size()) <= 0)
 	{
 		return false;
 	}
