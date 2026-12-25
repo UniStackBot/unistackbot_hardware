@@ -205,6 +205,8 @@ struct CanFdMaster::Impl
 	std::uint64_t command_cutoff_ns = 0;
 	std::unique_ptr<std::atomic<std::uint64_t>[]> intent; // 0=无 1=enable 2=disable
 	std::atomic<bool> started{false};
+	bool recovered_this_cycle = false;
+	std::uint64_t direct_sequence = 0;
 	bool bus_off = false; // BUSOFF 急停旗/RESTARTED 恢复 (总线线程唯一写者)
 
 	// ── 循环态 (总线线程唯一写者; start() 复位) ──
@@ -238,6 +240,13 @@ CanFdMaster::~CanFdMaster()
 
 // ───────────────────────── start: 装配 + 校验 ─────────────────────────
 
+unistackbot_bus::MasterTimingCapabilities CanFdMaster::timingCapabilities() const
+{
+	unistackbot_bus::MasterTimingCapabilities capabilities;
+	capabilities.supports_external_driven = true;
+	return capabilities;
+}
+
 bool CanFdMaster::start(const MasterConfig & config)
 {
 	for (const auto & node : config.nodes)
@@ -265,8 +274,7 @@ bool CanFdMaster::start(const MasterConfig & config)
 	}
 	// rate_hz 边界防护 (与 UdpMaster::start() 同口径): NaN/+Inf、非正值、空端点、
 	// 超 1GHz (period_ns 归零) 与 kNsPerSec/rate ≥ INT64_MAX (极低频强转溢出) 装配期拒绝。
-	if (!std::isfinite(config.rate_hz) || !(config.rate_hz > 0.0) || config.nodes.empty() || config.endpoint.empty() ||
-		config.rate_hz > static_cast<double>(kNsPerSec) ||
+	if (!std::isfinite(config.rate_hz) || !(config.rate_hz > 0.0) || config.nodes.empty() || config.endpoint.empty() || config.rate_hz > static_cast<double>(kNsPerSec) ||
 		static_cast<double>(kNsPerSec) / config.rate_hz >= static_cast<double>(INT64_MAX))
 	{
 		return false;
@@ -454,21 +462,28 @@ tx 帧头——任一撞车 = 静默互吃帧/命令错送, 装配期拒绝。
 	{
 		impl_->intent[k].store(0);
 	}
-	try
+	impl_->recovered_this_cycle = false;
+	impl_->direct_sequence = 0;
+	cmd_publish_ns_ = 0;
+	timing_.reset(static_cast<std::uint64_t>(kNsPerSec / config.rate_hz));
+	if (config.execution_mode == unistackbot_bus::MasterExecutionMode::kThreaded)
 	{
-		impl_->cycle_thread = std::thread(
-			[this]
-			{
-				busLoopMain();
-			});
-	}
-	catch (const std::system_error & e)
-	{
-		ULOG_ERROR("CanFdMaster: 总线线程创建失败: %s", e.what());
-		::close(impl_->socket_fd);
-		impl_->socket_fd = -1;
-		failCleanup();
-		return false;
+		try
+		{
+			impl_->cycle_thread = std::thread(
+				[this]
+				{
+					busLoopMain();
+				});
+		}
+		catch (const std::system_error & e)
+		{
+			ULOG_ERROR("CanFdMaster: 总线线程创建失败: %s", e.what());
+			::close(impl_->socket_fd);
+			impl_->socket_fd = -1;
+			failCleanup();
+			return false;
+		}
 	}
 	impl_->started.store(true);
 	running_.store(true);
@@ -481,131 +496,13 @@ void CanFdMaster::busLoopMain()
 {
 	unistackbot_bus::applyBusThread(impl_->config.cpu_affinity, impl_->config.thread_priority, "canfd_bus");
 
-	const std::size_t n = impl_->config.nodes.size();
 	const std::int64_t period_ns = static_cast<std::int64_t>(kNsPerSec / impl_->config.rate_hz);
-	timing_.reset(period_ns);
-	/*
-排空帧数硬上限 (P4): 2×节点数 + 余量。期望每拍 n 帧回显; 上限防坏节点
-刷总线把整拍预算吃光 (超限帧留在内核队列由下拍继续, 计 rx_capped)
-	*/
-	const std::size_t drain_cap = 2 * n + 8;
 	std::int64_t next = clockNowNs() + period_ns;
 
 	while (!impl_->stop_flag.load())
 	{
-		rxDrain(drain_cap);
-		const std::uint64_t stop_epoch = impl_->drive_stop.epoch();
-		if (stop_epoch != impl_->observed_stop_epoch)
-		{
-			impl_->observed_stop_epoch = stop_epoch;
-			impl_->recovery_epoch = unistackbot_bus::DriveStop::kNoRequest;
-			impl_->invalidated_command_sequence = impl_->command_channel.seq();
-			std::fill(impl_->clear_sent_sequence.begin(), impl_->clear_sent_sequence.end(), unistackbot_bus::DriveStop::kNoRequest);
-			for (auto & safety : impl_->safety)
-			{
-				if (safety)
-				{
-					safety->clearRequests();
-					safety->acknowledgeFaultClear();
-				}
-			}
-		}
-		const std::uint64_t clear_epoch = impl_->drive_stop.takeClear();
-		if (clear_epoch == stop_epoch && !impl_->bus_off)
-		{
-			impl_->recovery_epoch = clear_epoch;
-			for (auto & safety : impl_->safety)
-			{
-				if (safety)
-				{
-					safety->requestFaultClear();
-				}
-			}
-		}
-		if (impl_->recovery_epoch == stop_epoch)
-		{
-			const bool any_fault = std::any_of(
-				impl_->safety.begin(), impl_->safety.end(),
-				[](const auto & safety)
-				{
-					return safety && safety->state() == NeutralState::kFault;
-				});
-			if (!any_fault)
-			{
-				impl_->invalidated_command_sequence = impl_->command_channel.seq();
-				// seq() 只是轮询提示；发布中的帧可能在序号可见前已交换。
-				impl_->command_cutoff_ns = clockNowNs();
-				impl_->drive_stop.recover(stop_epoch);
-				impl_->recovery_epoch = unistackbot_bus::DriveStop::kNoRequest;
-			}
-		}
-
-		if (!impl_->drive_stop.isLatched())
-		{
-			for (std::size_t k = 0; k < n; ++k)
-			{
-				std::uint64_t pending = impl_->intent[k].load();
-				const std::uint64_t intent = unistackbot_bus::DriveStop::intentValue(pending, stop_epoch);
-				if (intent == 0)
-				{
-					continue;
-				}
-				const NeutralState node_state = impl_->safety[k]->state();
-				if (intent == 1 && node_state == NeutralState::kFault)
-				{
-					(void)impl_->intent[k].compare_exchange_strong(pending, 0);
-					continue;
-				}
-				if (intent == 1)
-				{
-					if (node_state == NeutralState::kReady)
-					{
-						impl_->safety[k]->requestEnable();
-						(void)impl_->intent[k].compare_exchange_strong(pending, 0);
-					}
-				}
-				else if (node_state != NeutralState::kUnknown)
-				{
-					impl_->safety[k]->requestDisable();
-					(void)impl_->intent[k].compare_exchange_strong(pending, 0);
-				}
-			}
-		}
-
-		/*
-── 状态机推进: 反馈喂 NodeSafety + 清故障握手确认 (同线程零交接)。
-未见过真帧的节点不推进 (kNeverSeen 门)——默认 fb 的 err=0 是占位, 见常量注释
-		*/
-		for (std::size_t k = 0; k < n; ++k)
-		{
-			// 陈旧节点同跳 (2026-10-28 审核修: 原来只挡 never-seen——见过反馈后静默的
-			// 节点仍被旧帧喂状态机/意图锚定秒级旧 setpoint; 陈旧 = 信念撤销语义一致)
-			if (impl_->last_seen_cycle[k] == kNeverSeen || impl_->cycle - impl_->last_seen_cycle[k] > impl_->config.stale_cycles)
-			{
-				continue;
-			}
-			NodeSafety & ns = *impl_->safety[k];
-			ns.update(impl_->feedback_frames[k]);
-			if (ns.isFaultClearRequested() && impl_->recovery_epoch == impl_->drive_stop.epoch() && impl_->snap[k].sequence > impl_->clear_sent_sequence[k] && ns.lastFeedback().error_raw == 0u)
-			{
-				ns.confirmFaultCleared();
-			}
-		}
-
-		/*
-── txCommands: 逐节点意图阶梯 → encode → write ──
-BUSOFF 挂起期停 TX (设计 §4: BUSOFF → 本地急停旗 + 停 TX; RESTARTED 恢复)
-		*/
-		if (!impl_->bus_off)
-		{
-			for (std::size_t k = 0; k < n; ++k)
-			{
-				txOne(k);
-			}
-		}
-
-		publishSnapshot();
-		++impl_->cycle;
+		(void)stepRead();
+		stepWrite(nullptr);
 
 		// ── 拍级追帧守卫 (P3): 逾期超一拍重锚绝不补发 (serial 为时隙级, CAN 无时隙) ──
 		next += period_ns;
@@ -621,11 +518,138 @@ BUSOFF 挂起期停 TX (设计 §4: BUSOFF → 本地急停旗 + 停 TX; RESTART
 	}
 }
 
-void CanFdMaster::rxDrain(std::size_t cap)
+void CanFdMaster::applyIntents()
+{
+	const auto n = impl_->config.nodes.size();
+	const std::uint64_t stop_epoch = impl_->drive_stop.epoch();
+	if (stop_epoch != impl_->observed_stop_epoch)
+	{
+		impl_->observed_stop_epoch = stop_epoch;
+		impl_->recovery_epoch = unistackbot_bus::DriveStop::kNoRequest;
+		impl_->invalidated_command_sequence = impl_->command_channel.seq();
+		std::fill(impl_->clear_sent_sequence.begin(), impl_->clear_sent_sequence.end(), unistackbot_bus::DriveStop::kNoRequest);
+		for (auto & safety : impl_->safety)
+		{
+			if (safety)
+			{
+				safety->clearRequests();
+				safety->acknowledgeFaultClear();
+			}
+		}
+	}
+	const std::uint64_t clear_epoch = impl_->drive_stop.takeClear();
+	if (clear_epoch == stop_epoch && !impl_->bus_off)
+	{
+		impl_->recovery_epoch = clear_epoch;
+		for (auto & safety : impl_->safety)
+		{
+			if (safety)
+			{
+				safety->requestFaultClear();
+			}
+		}
+	}
+	if (impl_->recovery_epoch == stop_epoch)
+	{
+		const bool any_fault = std::any_of(
+			impl_->safety.begin(), impl_->safety.end(),
+			[](const auto & safety)
+			{
+				return safety && safety->state() == NeutralState::kFault;
+			});
+		if (!any_fault)
+		{
+			impl_->invalidated_command_sequence = impl_->command_channel.seq();
+			// seq() 只是轮询提示；发布中的帧可能在序号可见前已交换。
+			impl_->command_cutoff_ns = clockNowNs();
+			impl_->drive_stop.recover(stop_epoch);
+			impl_->recovered_this_cycle = true;
+			impl_->recovery_epoch = unistackbot_bus::DriveStop::kNoRequest;
+		}
+	}
+
+	if (!impl_->drive_stop.isLatched())
+	{
+		for (std::size_t k = 0; k < n; ++k)
+		{
+			std::uint64_t pending = impl_->intent[k].load();
+			const std::uint64_t intent = unistackbot_bus::DriveStop::intentValue(pending, stop_epoch);
+			if (intent == 0)
+			{
+				continue;
+			}
+			const NeutralState node_state = impl_->safety[k]->state();
+			if (intent == 1 && node_state == NeutralState::kFault)
+			{
+				(void)impl_->intent[k].compare_exchange_strong(pending, 0);
+				continue;
+			}
+			if (intent == 1)
+			{
+				if (node_state == NeutralState::kReady)
+				{
+					impl_->safety[k]->requestEnable();
+					(void)impl_->intent[k].compare_exchange_strong(pending, 0);
+				}
+			}
+			else if (node_state != NeutralState::kUnknown)
+			{
+				impl_->safety[k]->requestDisable();
+				(void)impl_->intent[k].compare_exchange_strong(pending, 0);
+			}
+		}
+	}
+}
+
+bool CanFdMaster::stepRead()
+{
+	const auto n = impl_->config.nodes.size();
+	const auto configured = impl_->config.max_rx_frames_per_cycle;
+	const auto cap = configured ? configured : std::max<std::size_t>(64, 4 * n);
+	impl_->recovered_this_cycle = false;
+	const bool received = rxDrain(cap);
+	applyIntents();
+	/*
+── 状态机推进: 反馈喂 NodeSafety + 清故障握手确认 (同线程零交接)。
+未见过真帧的节点不推进 (kNeverSeen 门)——默认 fb 的 err=0 是占位, 见常量注释
+	*/
+	for (std::size_t k = 0; k < n; ++k)
+	{
+		// 陈旧节点同跳 (2026-10-28 审核修: 原来只挡 never-seen——见过反馈后静默的
+		// 节点仍被旧帧喂状态机/意图锚定秒级旧 setpoint; 陈旧 = 信念撤销语义一致)
+		if (impl_->last_seen_cycle[k] == kNeverSeen || impl_->cycle - impl_->last_seen_cycle[k] > impl_->config.stale_cycles)
+		{
+			continue;
+		}
+		NodeSafety & ns = *impl_->safety[k];
+		ns.update(impl_->feedback_frames[k]);
+		if (ns.isFaultClearRequested() && impl_->recovery_epoch == impl_->drive_stop.epoch() && impl_->snap[k].sequence > impl_->clear_sent_sequence[k] && ns.lastFeedback().error_raw == 0u)
+		{
+			ns.confirmFaultCleared();
+		}
+	}
+	const bool changed = publishSnapshot();
+	++impl_->cycle;
+	return received || changed;
+}
+
+void CanFdMaster::stepWrite(const NodeCommand * direct_commands)
+{
+	if (!impl_->bus_off)
+	{
+		for (std::size_t k = 0; k < impl_->config.nodes.size(); ++k)
+		{
+			txOne(k, direct_commands);
+		}
+	}
+}
+
+bool CanFdMaster::rxDrain(std::size_t cap)
 {
 	const std::size_t n = impl_->config.nodes.size();
-	bool capped = false;
-	for (std::size_t got = 0; got < cap; ++got)
+	bool received = false;
+	std::size_t drained = 0;
+	for (; drained < cap; ++drained)
 	{
 		iovec iov{};
 		iov.iov_base = impl_->rx_frame_storage;
@@ -644,10 +668,6 @@ void CanFdMaster::rxDrain(std::size_t cap)
 				impl_->health.recordError(BusFaultSeverity::kDegraded, BusErrorCategory::kTransportError, error, clockNowNs());
 			}
 			break;
-		}
-		if (got + 1 == cap)
-		{
-			capped = true; // 触顶: 队列仍有帧 (P4 防御可见化)
 		}
 		// 内核收帧时间戳 (SO_TIMESTAMPNS → SCM_TIMESTAMPNS)
 		for (cmsghdr * cmsg = CMSG_FIRSTHDR(&msg); cmsg != nullptr; cmsg = CMSG_NXTHDR(&msg, cmsg))
@@ -705,23 +725,26 @@ void CanFdMaster::rxDrain(std::size_t cap)
 		impl_->feedback_frames[i] = impl_->decoded_feedback;
 		impl_->last_seen_cycle[i] = impl_->cycle;
 		++impl_->snap[i].sequence;
+		received = true;
 		impl_->last_rx_ns[i] = static_cast<std::uint64_t>(clockNowNs());
 		telemetry_.rx_frames.fetch_add(1, std::memory_order_relaxed);
 	}
-	if (capped)
+	if (drained == cap && recv(impl_->socket_fd, impl_->rx_frame_storage, sizeof(impl_->rx_frame_storage), MSG_PEEK | MSG_DONTWAIT) > 0)
 	{
 		impl_->health.recordError(BusFaultSeverity::kDegraded, BusErrorCategory::kOverrun, 0, clockNowNs());
 		telemetry_.rx_capped.fetch_add(1, std::memory_order_relaxed); // 排空触顶 (P4: 刷帧总线的诊断线索)
 	}
+	return received;
 }
 
-void CanFdMaster::txOne(std::size_t k)
+void CanFdMaster::txOne(std::size_t k, const NodeCommand * direct_commands)
 {
 	/*
 意图阶梯 (serial resolveSlotCmd 同款; P1 红线: 每节点每拍必产出一帧——
 命令-回显协议下"不发 = 看门狗饿死", 阶梯六形态必落其一)
 	*/
 	NodeSafety & ns = *impl_->safety[k];
+	const bool external_driven = impl_->config.execution_mode == unistackbot_bus::MasterExecutionMode::kExternalDriven;
 	if (impl_->drive_stop.isLatched() && !(ns.isFaultClearRequested() && impl_->recovery_epoch == impl_->drive_stop.epoch()))
 	{
 		impl_->slot_command = ns.safetyStopCommand();
@@ -742,7 +765,7 @@ void CanFdMaster::txOne(std::size_t k)
 	}
 	else
 	{
-		if (impl_->command_channel.seq() != impl_->last_cmd_seq)
+		if (!external_driven && impl_->command_channel.seq() != impl_->last_cmd_seq)
 		{
 			uint64_t received_sequence = 0;
 			if (impl_->command_channel.read(impl_->commands.data(), impl_->commands.size(), received_sequence, &cmd_publish_ns_))
@@ -750,15 +773,17 @@ void CanFdMaster::txOne(std::size_t k)
 				impl_->last_cmd_seq = received_sequence;
 			}
 		}
-		if (impl_->last_cmd_seq <= impl_->invalidated_command_sequence || cmd_publish_ns_ <= impl_->command_cutoff_ns ||
-			impl_->command_channel.frameKind(impl_->last_cmd_seq) != SpscExchangeBuffer<NodeCommand>::FrameKind::kLive)
+		const bool command_available = external_driven ? direct_commands && impl_->snap[k].valid
+														: impl_->last_cmd_seq > impl_->invalidated_command_sequence && cmd_publish_ns_ > impl_->command_cutoff_ns &&
+				impl_->command_channel.frameKind(impl_->last_cmd_seq) == SpscExchangeBuffer<NodeCommand>::FrameKind::kLive;
+		if (!command_available)
 		{
 			impl_->slot_command = ns.idleCommand(); // 安全怠速 (达妙=锚定阻尼 MIT)
 		}
 		else
 		{
 			const auto & node = impl_->config.nodes[k];
-			const auto & candidate = impl_->commands[k];
+			const auto & candidate = external_driven ? direct_commands[k] : impl_->commands[k];
 			const bool invalid = !node.acceptsGains(candidate.kp, candidate.kd);
 			if (invalid)
 			{
@@ -780,7 +805,7 @@ void CanFdMaster::txOne(std::size_t k)
 			}
 			else
 			{
-				impl_->slot_command = impl_->commands[k];
+				impl_->slot_command = candidate;
 			}
 		}
 	}
@@ -814,7 +839,7 @@ v1 消费者达妙恒经典)。write 返回 ≠ 帧上总线 = 已交内核 qdis
 		classic_frame.can_id = spec.can_send_id;
 		classic_frame.can_dlc = static_cast<std::uint8_t>(frame_length);
 		std::memcpy(classic_frame.data, impl_->tx_payload, frame_length);
-		timing_.tx(clockNowNs(), impl_->last_cmd_seq, cmd_publish_ns_);
+		timing_.tx(clockNowNs(), external_driven ? (direct_commands ? impl_->direct_sequence : 0) : impl_->last_cmd_seq, cmd_publish_ns_);
 		const ssize_t written = ::write(impl_->socket_fd, &classic_frame, sizeof(classic_frame));
 		if (written == static_cast<ssize_t>(sizeof(classic_frame)))
 		{
@@ -831,8 +856,9 @@ v1 消费者达妙恒经典)。write 返回 ≠ 帧上总线 = 已交内核 qdis
 		else
 		{
 			const int error = written < 0 ? errno : 0;
-			const auto category = error == ENOBUFS ? BusErrorCategory::kOverrun : BusErrorCategory::kTransportError;
-			impl_->health.recordError(BusFaultSeverity::kDegraded, category, error, clockNowNs());
+			const bool link_down = error == ENETDOWN || error == ENETUNREACH;
+			const auto category = link_down ? BusErrorCategory::kLinkDown : BusErrorCategory::kTransportError;
+			impl_->health.recordError(link_down ? BusFaultSeverity::kFault : BusFaultSeverity::kDegraded, category, error, clockNowNs());
 			telemetry_.tx_failed.fetch_add(1, std::memory_order_relaxed); // ENOBUFS = qdisc 溢出 = 循环落后于总线, 与 overrun 同级
 		}
 	}
@@ -843,7 +869,7 @@ v1 消费者达妙恒经典)。write 返回 ≠ 帧上总线 = 已交内核 qdis
 		fd_frame.len = static_cast<std::uint8_t>(frame_length);
 		fd_frame.flags = CANFD_BRS; // FD 帧数据段速率切换 (BRS 不置 = 全程仲裁速率, 慢 4~10 倍)
 		std::memcpy(fd_frame.data, impl_->tx_payload, frame_length);
-		timing_.tx(clockNowNs(), impl_->last_cmd_seq, cmd_publish_ns_);
+		timing_.tx(clockNowNs(), external_driven ? (direct_commands ? impl_->direct_sequence : 0) : impl_->last_cmd_seq, cmd_publish_ns_);
 		const ssize_t written = ::write(impl_->socket_fd, &fd_frame, sizeof(fd_frame));
 		if (written == static_cast<ssize_t>(sizeof(fd_frame)))
 		{
@@ -860,8 +886,9 @@ v1 消费者达妙恒经典)。write 返回 ≠ 帧上总线 = 已交内核 qdis
 		else
 		{
 			const int error = written < 0 ? errno : 0;
-			const auto category = error == ENOBUFS ? BusErrorCategory::kOverrun : BusErrorCategory::kTransportError;
-			impl_->health.recordError(BusFaultSeverity::kDegraded, category, error, clockNowNs());
+			const bool link_down = error == ENETDOWN || error == ENETUNREACH;
+			const auto category = link_down ? BusErrorCategory::kLinkDown : BusErrorCategory::kTransportError;
+			impl_->health.recordError(link_down ? BusFaultSeverity::kFault : BusFaultSeverity::kDegraded, category, error, clockNowNs());
 			telemetry_.tx_failed.fetch_add(1, std::memory_order_relaxed);
 		}
 	}
@@ -890,8 +917,9 @@ void CanFdMaster::canfdPublishAggregate()
 	impl_->worst_state_cache.store(static_cast<std::uint8_t>(any ? agg : NeutralState::kUnknown), std::memory_order_release);
 }
 
-void CanFdMaster::publishSnapshot()
+bool CanFdMaster::publishSnapshot()
 {
+	bool changed = false;
 	const std::size_t n = impl_->config.nodes.size();
 	for (std::size_t i = 0; i < n; ++i)
 	{
@@ -899,11 +927,14 @@ void CanFdMaster::publishSnapshot()
 		const bool fresh = impl_->last_rx_ns[i] != 0 && impl_->last_seen_cycle[i] != kNeverSeen && impl_->cycle - impl_->last_seen_cycle[i] <= impl_->config.stale_cycles;
 		sample.feedback = impl_->feedback_frames[i];
 		sample.stamp_ns = impl_->last_rx_ns[i];
+		const auto state = fresh ? impl_->safety[i]->state() : NeutralState::kUnknown;
+		changed = changed || sample.valid != fresh || sample.state != state;
 		sample.valid = fresh;
-		sample.state = fresh ? impl_->safety[i]->state() : NeutralState::kUnknown;
+		sample.state = state;
 	}
 	canfdPublishAggregate();
 	impl_->state_channel.publish(impl_->snap);
+	return changed;
 }
 
 // ───────────────────────── 生命周期 / 交换 / 意图 ─────────────────────────
@@ -927,9 +958,46 @@ void CanFdMaster::stop()
 	}
 }
 
+bool CanFdMaster::syncRead(std::vector<NodeSnapshot> & out)
+{
+	if (!running_.load() || impl_->config.execution_mode != unistackbot_bus::MasterExecutionMode::kExternalDriven || out.size() < impl_->snap.size())
+	{
+		return false;
+	}
+	if (!stepRead())
+	{
+		return false;
+	}
+	std::copy(impl_->snap.begin(), impl_->snap.end(), out.begin());
+	return true;
+}
+
+void CanFdMaster::syncWrite(const NodeCommand * commands, std::size_t count)
+{
+	if (!running_.load() || impl_->config.execution_mode != unistackbot_bus::MasterExecutionMode::kExternalDriven)
+	{
+		return;
+	}
+	applyIntents();
+	if (commands && count == impl_->config.nodes.size() && !impl_->recovered_this_cycle && !impl_->drive_stop.isLatched())
+	{
+		++impl_->direct_sequence;
+		cmd_publish_ns_ = clockNowNs();
+		stepWrite(commands);
+	}
+	else
+	{
+		stepWrite(nullptr);
+	}
+	timing_.finish();
+}
+
 void CanFdMaster::publishCommand(const NodeCommand * cmds, std::size_t n)
 {
-	impl_->command_channel.publish(cmds, n);
+	if (impl_->config.execution_mode == unistackbot_bus::MasterExecutionMode::kThreaded)
+	{
+		impl_->command_channel.publish(cmds, n);
+	}
 }
 
 bool CanFdMaster::takeState(std::vector<NodeSnapshot> & out)

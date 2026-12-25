@@ -117,7 +117,7 @@ bool UdpMaster::openSocket(const std::string & endpoint)
 
 bool UdpMaster::sendFrame(const std::uint8_t * data, std::size_t size)
 {
-	const ssize_t written = sendto(socket_fd_, data, size, 0, reinterpret_cast<const sockaddr *>(&board_addr_), sizeof(board_addr_));
+	const ssize_t written = sendto(socket_fd_, data, size, MSG_DONTWAIT, reinterpret_cast<const sockaddr *>(&board_addr_), sizeof(board_addr_));
 	if (written == static_cast<ssize_t>(size))
 	{
 		return true;
@@ -130,6 +130,13 @@ bool UdpMaster::sendFrame(const std::uint8_t * data, std::size_t size)
 	tx_failed_.fetch_add(1, std::memory_order_relaxed);
 	ULOG_WARN_THROTTLE_MS(1000, "UdpMaster: sendto failed (errno=%d, sent=%zd expected=%zu)", error, written, size);
 	return false;
+}
+
+unistackbot_bus::MasterTimingCapabilities UdpMaster::timingCapabilities() const
+{
+	unistackbot_bus::MasterTimingCapabilities capabilities;
+	capabilities.supports_external_driven = true;
+	return capabilities;
 }
 
 bool UdpMaster::start(const MasterConfig & cfg)
@@ -322,12 +329,21 @@ bool UdpMaster::start(const MasterConfig & cfg)
 	reset_beats_left_ = 0;
 	reset_done_beat_ = 0;
 	beat_ = 0;
+	external_driven_ = cfg.execution_mode == unistackbot_bus::MasterExecutionMode::kExternalDriven;
+	rx_cap_ = cfg.max_rx_frames_per_cycle ? cfg.max_rx_frames_per_cycle : 8;
+	recovered_this_cycle_ = false;
+	direct_sequence_ = 0;
+	cmd_publish_ns_ = 0;
+	timing_.reset(period_.count());
 	running_.store(true, std::memory_order_release);
-	pump_thread_ = std::thread(
-		[this]()
-		{
-			pumpMain();
-		});
+	if (!external_driven_)
+	{
+		pump_thread_ = std::thread(
+			[this]()
+			{
+				pumpMain();
+			});
+	}
 	return true;
 }
 
@@ -351,7 +367,6 @@ void UdpMaster::stop()
 void UdpMaster::pumpMain()
 {
 	unistackbot_bus::applyBusThread(pump_cpu_, pump_prio_, "udp_bus");
-	timing_.reset(period_.count());
 	const auto period_ns = static_cast<std::uint64_t>(period_.count());
 	std::uint64_t next_ns = nowNs() + period_ns;
 	while (running_.load(std::memory_order_acquire))
@@ -365,7 +380,6 @@ void UdpMaster::pumpMain()
 		{
 			break;
 		}
-		++beat_;
 		const std::uint64_t now = nowNs();
 		if (reanchorPumpDeadline(now, period_ns, next_ns))
 		{
@@ -374,220 +388,7 @@ void UdpMaster::pumpMain()
 		}
 		next_ns += period_ns;
 
-		const auto stop_epoch = drive_stop_.epoch();
-		if (stop_epoch != observed_stop_epoch_)
-		{
-			observed_stop_epoch_ = stop_epoch;
-			recovery_epoch_ = unistackbot_bus::DriveStop::kNoRequest;
-			reset_beats_left_ = 0;
-			invalidated_cmd_seq_ = command_channel_.seq();
-			for (auto & safety : safety_)
-			{
-				safety->clearRequests();
-				safety->acknowledgeFaultClear();
-			}
-		}
-		for (std::size_t index = 0; index < node_count_; ++index)
-		{
-			const auto intent = unistackbot_bus::DriveStop::intentValue(intents_[index].exchange(0), stop_epoch);
-			if (drive_stop_.isLatched())
-			{
-				continue;
-			}
-			if (intent == 1)
-			{
-				safety_[index]->requestEnable();
-			}
-			else if (intent == 2)
-			{
-				safety_[index]->requestDisable();
-			}
-		}
-		if (drive_stop_.takeClear() == stop_epoch)
-		{
-			bool any_fault = false;
-			for (auto & s : safety_)
-			{
-				s->requestFaultClear();
-				any_fault = any_fault || s->isFaultClearRequested(); // 仅 FAULT 机受理
-			}
-			recovery_epoch_ = stop_epoch;
-			if (any_fault)
-			{
-				reset_beats_left_ = 2; // 复位拍 ×2 (单拍可能被板内时序吞)
-				for (std::size_t b = 0; b < 4; ++b)
-				{
-					pcl_done_[b] = !(word_[b] == unistackbot_protocol::kCtrlWordPcl && pcl_wanted_[b]);
-					pcl_pending_[b] = !pcl_done_[b];
-					confirmed_[b] = false; // 板复位后模式可能已丢: 重新握手后才放行运动
-				}
-			}
-			// 无 FAULT 时 = recovery-only 事务: 不打扰板 (不发复位拍/不重握手),
-			// 完成判据同样要求复位后无未确认总线 + 新合格帧。
-		}
-
-		// ── RX (A批 R11): 每数据报独立校验后才提交; 拒绝包不覆盖已接受字节 ──
-		// scratch 1024B: 恰好 474 才收——超长报文在此可见 (普通 474 缓冲会静默截断)。
-		// 预算 8 报/拍 (有界)。
-		bool have = false;
-		for (int drain = 0; drain < 8; ++drain)
-		{
-			sockaddr_in from{};
-			socklen_t flen = sizeof(from);
-			const ssize_t received_bytes = recvfrom(socket_fd_, scratch_, sizeof(scratch_), MSG_DONTWAIT, reinterpret_cast<sockaddr *>(&from), &flen);
-			if (received_bytes < 0)
-			{
-				const int error = errno;
-				if (error != EAGAIN && error != EWOULDBLOCK)
-				{
-					health_.recordError(BusFaultSeverity::kDegraded, BusErrorCategory::kTransportError, error, nowNs());
-				}
-				break;
-			}
-			if (received_bytes != static_cast<ssize_t>(sizeof(rx_)))
-			{
-				health_.recordError(BusFaultSeverity::kDegraded, BusErrorCategory::kProtocolError, 0, nowNs());
-				continue; // 短包/超长: 拒收, 不覆盖, 继续排空
-			}
-			if (from.sin_addr.s_addr != board_addr_.sin_addr.s_addr || from.sin_port != board_addr_.sin_port)
-			{
-				health_.recordError(BusFaultSeverity::kDegraded, BusErrorCategory::kProtocolError, 0, nowNs());
-				continue; // 陌生来源: 拒收, 不覆盖, 继续排空
-			}
-			std::memcpy(rx_, scratch_, sizeof(rx_)); // 合格字节提交 (仅此刻写 rx_)
-			have = true;
-		}
-		const bool received = have && unistackbot_protocol::decodeBoardResponseV2(rx_, sizeof(rx_), layout_, unistackbot_protocol::kRunResponseId, feedback_frames_.data(), node_count_);
-		if (have && !received)
-		{
-			health_.recordError(BusFaultSeverity::kDegraded, BusErrorCategory::kProtocolError, 0, nowNs());
-		}
-		if (received)
-		{
-			if (!prev_fresh_ && health_.snapshot().category == BusErrorCategory::kTimeout)
-			{
-				health_.clearActiveFault();
-			}
-			last_rx_ns_.store(now, std::memory_order_relaxed); // 仅合格新反馈推进
-			rx_count_.fetch_add(1, std::memory_order_relaxed);
-			// D1-R2: 聚合用原三层规则 (kFault > kQuickStop > kUnknown > 首节点态)
-			NeutralState agg = NeutralState::kReady;
-			bool any = false;
-			for (std::size_t i = 0; i < node_count_; ++i)
-			{
-				// kNeverSeen 由交换层初值承载: 首帧前状态机吃不到数据 (无 update 调用)
-				safety_[i]->update(feedback_frames_[i]);
-				// R5 清故障事务: 复位拍完成后到达的合格帧 + error==0 + status≠0x7E
-				if (recovery_epoch_ == drive_stop_.epoch() && reset_beats_left_ == 0 && safety_[i]->isFaultClearRequested() && feedback_frames_[i].error_raw == 0u &&
-					(feedback_frames_[i].state_raw & 0xFFu) != unistackbot_protocol::kCtrlWordCatastrophe && beat_ > reset_done_beat_)
-				{
-					safety_[i]->acknowledgeFaultClear();
-					safety_[i]->confirmFaultCleared(); // 复位后证据: FAULT 解除
-				}
-				snapshots_[i].feedback = feedback_frames_[i];
-				snapshots_[i].state = safety_[i]->state();
-				snapshots_[i].valid = true; // R2: 合格新反馈 → 有效
-				++snapshots_[i].sequence;
-				snapshots_[i].stamp_ns = now; // R2: 数据接收时刻 (单调)
-				const NeutralState st = snapshots_[i].state;
-				if (!any)
-				{
-					agg = st;
-					any = true;
-					continue;
-				}
-				if (st == NeutralState::kFault || (st == NeutralState::kQuickStop && agg != NeutralState::kFault) ||
-					(st == NeutralState::kUnknown && agg != NeutralState::kFault && agg != NeutralState::kQuickStop))
-				{
-					agg = st;
-				}
-			}
-			worst_state_.store(static_cast<std::uint8_t>(any ? agg : NeutralState::kUnknown), std::memory_order_relaxed);
-			// 模式确认扫描 (R9: 该总线**全部在册槽** status==期望字才确认——一个电机
-			// 确认不证明其余已配置; HAL sendAndVerify 同口径)
-			for (std::size_t b = 0; b < 4; ++b)
-			{
-				if (word_[b] == 0u || bus_slots_[b] == 0u)
-				{
-					continue; // 未配置总线/总线无在册槽: 不确认
-				}
-				std::size_t ok_word = 0;
-				std::size_t ok_pcl = 0;
-				for (std::size_t i = 0; i < node_count_; ++i)
-				{
-					if (node_bus_[i] != b || layout_.slots[i].kind == unistackbot_protocol::SlotKind::kUnused)
-					{
-						continue;
-					}
-					const std::uint32_t status = b < 3 ? (feedback_frames_[i].state_raw & 0xFFu) : (feedback_frames_[i].state_raw & 0xFFFFu);
-					if (status == word_[b])
-					{
-						++ok_word;
-					}
-					if (pcl_pending_[b] && status == 0x72u && (b >= 3 || pcl_params_[b][layout_.slots[i].motor].enable))
-					{
-						++ok_pcl;
-					}
-				}
-				if (pcl_pending_[b] && ok_pcl >= bus_pcl_slots_[b] && bus_pcl_slots_[b] > 0)
-				{
-					pcl_pending_[b] = false;
-					pcl_done_[b] = true;
-				}
-				if (pcl_done_[b] && !confirmed_[b] && ok_word >= bus_slots_[b])
-				{
-					confirmed_[b] = true;
-				}
-			}
-			pcl_done_bits_.store(bitsOf(pcl_done_), std::memory_order_relaxed);
-			confirmed_bits_.store(bitsOf(confirmed_), std::memory_order_relaxed);
-			state_channel_.publish(snapshots_);
-		}
-
-		// ── R3 恢复事务完成判据: 复位拍已发完 + 复位后已有合格帧 + 已配置总线全部
-		//    重新确认 → 解锁停止锁存 + 作废此前的命令流 (旧目标不复活) ──
-		if (recovery_epoch_ == stop_epoch && reset_beats_left_ == 0 && beat_ > reset_done_beat_ && received)
-		{
-			bool buses_ok = true;
-			for (std::size_t b = 0; b < 4; ++b)
-			{
-				if (word_[b] != 0u && bus_slots_[b] > 0 && !confirmed_[b])
-				{
-					buses_ok = false;
-				}
-			}
-			if (buses_ok &&
-				std::none_of(
-					safety_.begin(), safety_.end(),
-					[](const auto & safety)
-					{
-						return safety->state() == NeutralState::kFault;
-					}))
-			{
-				recovery_epoch_ = unistackbot_bus::DriveStop::kNoRequest;
-				invalidated_cmd_seq_ = command_channel_.seq();
-				command_cutoff_ns_ = nowNs();
-				drive_stop_.recover(stop_epoch);
-			}
-		}
-
-		// ── 新鲜度: 超时撤销反馈有效性 (valid=false + state kUnknown 信念撤销; 数值
-		//    保留供诊断不冒充当前观测, stamp 不刷新——R2) ──
-		const std::uint64_t last_rx = last_rx_ns_.load(std::memory_order_relaxed);
-		const bool feedback_fresh = last_rx != 0u && now - last_rx < feedback_timeout_ns_;
-		if (!feedback_fresh && prev_fresh_)
-		{
-			health_.recordError(BusFaultSeverity::kFault, BusErrorCategory::kTimeout, 0, nowNs());
-			for (std::size_t i = 0; i < node_count_; ++i)
-			{
-				snapshots_[i].state = NeutralState::kUnknown;
-				snapshots_[i].valid = false;
-			}
-			worst_state_.store(static_cast<std::uint8_t>(NeutralState::kUnknown), std::memory_order_relaxed);
-			state_channel_.publish(snapshots_); // 失鲜发布一次 (旧反馈重读不刷新)
-		}
-		prev_fresh_ = feedback_fresh;
-
+		(void)stepRead(now);
 		// ── TX: 命令选源 + 逐节点门控 (最终门控; R3 三态分治) ──
 		// 命令流 (变化才全量 read, seq 轮询; serial 先例)。R3: 停止/恢复作废序号后,
 		// 旧命令流不复活——live = 有新 publish 且序号未被作废。
@@ -597,151 +398,404 @@ void UdpMaster::pumpMain()
 			(void)command_channel_.read(received_commands_.data(), received_commands_.size(), last_cmd_seq_, &cmd_publish_ns_);
 		}
 		const bool cmd_live = last_cmd_seq_ > invalidated_cmd_seq_ && cmd_publish_ns_ > command_cutoff_ns_ && command_channel_.frameKind(last_cmd_seq_) == decltype(command_channel_)::FrameKind::kLive;
-		const bool expired = cmd_live && timing_.expired(nowNs(), cmd_publish_ns_);
+		stepWrite(nowNs(), received_commands_.data(), cmd_live ? last_cmd_seq_ : 0, cmd_publish_ns_);
+	}
+}
 
+void UdpMaster::applyIntents()
+{
+	const auto stop_epoch = drive_stop_.epoch();
+	if (stop_epoch != observed_stop_epoch_)
+	{
+		observed_stop_epoch_ = stop_epoch;
+		recovery_epoch_ = unistackbot_bus::DriveStop::kNoRequest;
+		reset_beats_left_ = 0;
+		invalidated_cmd_seq_ = command_channel_.seq();
+		for (auto & safety : safety_)
+		{
+			safety->clearRequests();
+			safety->acknowledgeFaultClear();
+		}
+	}
+	for (std::size_t index = 0; index < node_count_; ++index)
+	{
+		const auto intent = unistackbot_bus::DriveStop::intentValue(intents_[index].exchange(0), stop_epoch);
+		if (drive_stop_.isLatched())
+		{
+			continue;
+		}
+		if (intent == 1)
+		{
+			safety_[index]->requestEnable();
+		}
+		else if (intent == 2)
+		{
+			safety_[index]->requestDisable();
+		}
+	}
+	if (drive_stop_.takeClear() == stop_epoch)
+	{
+		bool any_fault = false;
+		for (auto & s : safety_)
+		{
+			s->requestFaultClear();
+			any_fault = any_fault || s->isFaultClearRequested(); // 仅 FAULT 机受理
+		}
+		recovery_epoch_ = stop_epoch;
+		if (any_fault)
+		{
+			reset_beats_left_ = 2; // 复位拍 ×2 (单拍可能被板内时序吞)
+			for (std::size_t b = 0; b < 4; ++b)
+			{
+				pcl_done_[b] = !(word_[b] == unistackbot_protocol::kCtrlWordPcl && pcl_wanted_[b]);
+				pcl_pending_[b] = !pcl_done_[b];
+				confirmed_[b] = false; // 板复位后模式可能已丢: 重新握手后才放行运动
+			}
+		}
+		// 无 FAULT 时 = recovery-only 事务: 不打扰板 (不发复位拍/不重握手),
+		// 完成判据同样要求复位后无未确认总线 + 新合格帧。
+	}
+}
+
+bool UdpMaster::stepRead(std::uint64_t now)
+{
+	++beat_;
+	recovered_this_cycle_ = false;
+	applyIntents();
+	const auto stop_epoch = drive_stop_.epoch();
+	bool received = false;
+	std::uint64_t receive_ns = now;
+	std::size_t drained = 0;
+	for (; drained < rx_cap_; ++drained)
+	{
+		sockaddr_in from{};
+		socklen_t length = sizeof(from);
+		const auto bytes = recvfrom(socket_fd_, scratch_, sizeof(scratch_), MSG_DONTWAIT, reinterpret_cast<sockaddr *>(&from), &length);
+		if (bytes < 0)
+		{
+			const int error = errno;
+			if (error != EAGAIN && error != EWOULDBLOCK)
+			{
+				health_.recordError(BusFaultSeverity::kDegraded, BusErrorCategory::kTransportError, error, nowNs());
+			}
+			break;
+		}
+		if (bytes != static_cast<ssize_t>(unistackbot_protocol::kResponseFrameSize) || from.sin_addr.s_addr != board_addr_.sin_addr.s_addr || from.sin_port != board_addr_.sin_port ||
+			!unistackbot_protocol::decodeBoardResponseV2(scratch_, static_cast<std::size_t>(bytes), layout_, unistackbot_protocol::kRunResponseId, feedback_frames_.data(), node_count_))
+		{
+			health_.recordError(BusFaultSeverity::kDegraded, BusErrorCategory::kProtocolError, 0, nowNs());
+			continue;
+		}
+		received = true;
+		receive_ns = nowNs();
+	}
+	if (drained == rx_cap_ && recv(socket_fd_, scratch_, 1, MSG_PEEK | MSG_DONTWAIT) >= 0)
+	{
+		health_.recordError(BusFaultSeverity::kDegraded, BusErrorCategory::kOverrun, 0, nowNs());
+	}
+	now = nowNs();
+	if (received)
+	{
+		if (!prev_fresh_ && health_.snapshot().category == BusErrorCategory::kTimeout)
+		{
+			health_.clearActiveFault();
+		}
+		last_rx_ns_.store(receive_ns, std::memory_order_relaxed); // 仅合格新反馈推进
+		rx_count_.fetch_add(1, std::memory_order_relaxed);
+		// D1-R2: 聚合用原三层规则 (kFault > kQuickStop > kUnknown > 首节点态)
+		NeutralState agg = NeutralState::kReady;
+		bool any = false;
 		for (std::size_t i = 0; i < node_count_; ++i)
 		{
-			const auto & ns = *safety_[i];
-			const auto & node_spec = nodes_[i];
-			bool apply_dynamic = false;
-			NodeCommand effective_command{};
-			if (reset_beats_left_ > 0 && recovery_epoch_ == drive_stop_.epoch())
+			// kNeverSeen 由交换层初值承载: 首帧前状态机吃不到数据 (无 update 调用)
+			safety_[i]->update(feedback_frames_[i]);
+			// R5 清故障事务: 复位拍完成后到达的合格帧 + error==0 + status≠0x7E
+			if (recovery_epoch_ == drive_stop_.epoch() && reset_beats_left_ == 0 && safety_[i]->isFaultClearRequested() && feedback_frames_[i].error_raw == 0u &&
+				(feedback_frames_[i].state_raw & 0xFFu) != unistackbot_protocol::kCtrlWordCatastrophe && beat_ > reset_done_beat_)
 			{
-				effective_command = NodeCommand{}; // 复位拍载荷全零化 (golden: 零化帧语义)
+				safety_[i]->acknowledgeFaultClear();
+				safety_[i]->confirmFaultCleared(); // 复位后证据: FAULT 解除
 			}
-			else if (drive_stop_.isLatched())
+			snapshots_[i].feedback = feedback_frames_[i];
+			snapshots_[i].state = safety_[i]->state();
+			snapshots_[i].valid = true; // R2: 合格新反馈 → 有效
+			++snapshots_[i].sequence;
+			snapshots_[i].stamp_ns = receive_ns; // R2: 数据接收时刻 (单调)
+			const NeutralState st = snapshots_[i].state;
+			if (!any)
 			{
-				effective_command = ns.safetyStopCommand(); // 软停保持 (臂=锚定实测位零速; bus4=零占位)
+				agg = st;
+				any = true;
+				continue;
 			}
-			else if (ns.state() == NeutralState::kFault)
+			if (st == NeutralState::kFault || (st == NeutralState::kQuickStop && agg != NeutralState::kFault) ||
+				(st == NeutralState::kUnknown && agg != NeutralState::kFault && agg != NeutralState::kQuickStop))
 			{
-				effective_command = ns.disableCommand();
+				agg = st;
 			}
-			else if (ns.isDisableRequested())
-			{
-				effective_command = ns.disableCommand(); // 驱动断能 (显式操作员; 与软停分治)
-			}
-			else if (!cmd_live)
-			{
-				effective_command = idle_[i]; // 安全怠速 (命令流未开始/已被停止作废)
-			}
-			else if (!confirmed_[node_bus_[i]])
-			{
-				effective_command = idle_[i]; // 总线模式未确认: 不开放运动使能 (§12.1-5)
-			}
-			else if (expired || !feedback_fresh)
-			{
-				// 通信失效: 冻结最后锚定 (保持 pos + **零速**——不重发非零速度旧目标,
-				// R3; enable/增益保留 = 位置保持, 板看门狗由帧节拍维持)
-				effective_command = effective_commands_[i];
-				effective_command.speed = effective_command.tau = 0.0;
-			}
-			else if (ns.isEnableRequested())
-			{
-				effective_command = ns.enableCommand(); // 锚定实测位 (使能不产生运动)
-			}
-			else
-			{
-				// 运动授权 (R4 分置): 臂 = enable 位证据 (kEnabled);
-				// bus4 = 模式确认证据 (confirmed 已过 + kReady——无使能位不捏造)
-				const bool authorized = node_chassis_[i] ? ns.state() == NeutralState::kReady : ns.state() == NeutralState::kEnabled;
-				const bool finite = std::isfinite(received_commands_[i].position) && std::isfinite(received_commands_[i].speed) && std::isfinite(received_commands_[i].kp) &&
-					std::isfinite(received_commands_[i].kd) && std::isfinite(received_commands_[i].tau);
-				const bool gains_ok =
-					!node_spec.dynamic_gains || (node_spec.acceptsGains(received_commands_[i].kp, received_commands_[i].kd) && received_commands_[i].kp <= 1023.5 && received_commands_[i].kd <= 51.15);
-				if (authorized && finite && gains_ok)
-				{
-					apply_dynamic = node_spec.dynamic_gains;
-					effective_command = received_commands_[i]; // 正常命令流
-				}
-				else
-				{
-					effective_command = effective_commands_[i]; // 未授权/非有限值: 冻结
-					effective_command.speed = effective_command.tau = 0.0;
-				}
-			}
-			// Only authorized live frames may override the configured safe gains.
-			if (!apply_dynamic)
-			{
-				effective_command.kp = node_spec.dynamic_gains ? node_spec.default_kp : layout_.slots[i].pcl_kp;
-				effective_command.kd = node_spec.dynamic_gains ? node_spec.default_kd : layout_.slots[i].pcl_kd;
-			}
-			effective_commands_[i] = effective_command;
 		}
-		// 每总线模式字 (帧面): 复位拍全 Reset; PCL 0x72 未确认总线=查询形态 0x00
-		// (递减在发送后——两拍复位帧全程带 Reset 字)
-		const bool reset_frame = reset_beats_left_ > 0 && recovery_epoch_ == drive_stop_.epoch();
-		bool sent = false;
-		std::uint8_t words[4] = {0, 0, 0, 0};
+		worst_state_.store(static_cast<std::uint8_t>(any ? agg : NeutralState::kUnknown), std::memory_order_relaxed);
+		// 模式确认扫描 (R9: 该总线**全部在册槽** status==期望字才确认——一个电机
+		// 确认不证明其余已配置; HAL sendAndVerify 同口径)
 		for (std::size_t b = 0; b < 4; ++b)
 		{
-			if (reset_frame)
+			if (word_[b] == 0u || bus_slots_[b] == 0u)
 			{
-				words[b] = unistackbot_protocol::kCtrlWordReset;
+				continue; // 未配置总线/总线无在册槽: 不确认
 			}
-			else if (pcl_done_[b])
+			std::size_t ok_word = 0;
+			std::size_t ok_pcl = 0;
+			for (std::size_t i = 0; i < node_count_; ++i)
 			{
-				words[b] = word_[b];
+				if (node_bus_[i] != b || layout_.slots[i].kind == unistackbot_protocol::SlotKind::kUnused)
+				{
+					continue;
+				}
+				const std::uint32_t status = b < 3 ? (feedback_frames_[i].state_raw & 0xFFu) : (feedback_frames_[i].state_raw & 0xFFFFu);
+				if (status == word_[b])
+				{
+					++ok_word;
+				}
+				if (pcl_pending_[b] && status == 0x72u && (b >= 3 || pcl_params_[b][layout_.slots[i].motor].enable))
+				{
+					++ok_pcl;
+				}
 			}
-			else
+			if (pcl_pending_[b] && ok_pcl >= bus_pcl_slots_[b] && bus_pcl_slots_[b] > 0)
 			{
-				words[b] = 0x00;
+				pcl_pending_[b] = false;
+				pcl_done_[b] = true;
+			}
+			if (pcl_done_[b] && !confirmed_[b] && ok_word >= bus_slots_[b])
+			{
+				confirmed_[b] = true;
 			}
 		}
-		if (unistackbot_protocol::encodeBoardControlV2(effective_commands_.data(), node_count_, layout_, words, tx_, sizeof(tx_)))
+		pcl_done_bits_.store(bitsOf(pcl_done_), std::memory_order_relaxed);
+		confirmed_bits_.store(bitsOf(confirmed_), std::memory_order_relaxed);
+		state_channel_.publish(snapshots_);
+	}
+
+	// ── R3 恢复事务完成判据: 复位拍已发完 + 复位后已有合格帧 + 已配置总线全部
+	//    重新确认 → 解锁停止锁存 + 作废此前的命令流 (旧目标不复活) ──
+	if (recovery_epoch_ == stop_epoch && reset_beats_left_ == 0 && beat_ > reset_done_beat_ && received)
+	{
+		bool buses_ok = true;
+		for (std::size_t b = 0; b < 4; ++b)
 		{
-			tx_[0] = static_cast<std::uint8_t>(now & 0xFF); // ts 滚动章
-			timing_.tx(nowNs(), cmd_live ? last_cmd_seq_ : 0, cmd_publish_ns_);
-			sent = sendFrame(tx_, sizeof(tx_));
+			if (word_[b] != 0u && bus_slots_[b] > 0 && !confirmed_[b])
+			{
+				buses_ok = false;
+			}
+		}
+		if (buses_ok &&
+			std::none_of(
+				safety_.begin(), safety_.end(),
+				[](const auto & safety)
+				{
+					return safety->state() == NeutralState::kFault;
+				}))
+		{
+			recovery_epoch_ = unistackbot_bus::DriveStop::kNoRequest;
+			invalidated_cmd_seq_ = command_channel_.seq();
+			command_cutoff_ns_ = nowNs();
+			drive_stop_.recover(stop_epoch);
+			recovered_this_cycle_ = true;
+		}
+	}
+
+	// ── 新鲜度: 超时撤销反馈有效性 (valid=false + state kUnknown 信念撤销; 数值
+	//    保留供诊断不冒充当前观测, stamp 不刷新——R2) ──
+	const std::uint64_t last_rx = last_rx_ns_.load(std::memory_order_relaxed);
+	const bool feedback_fresh = last_rx != 0u && now - last_rx < feedback_timeout_ns_;
+	const bool revoked = !feedback_fresh && prev_fresh_;
+	if (revoked)
+	{
+		health_.recordError(BusFaultSeverity::kFault, BusErrorCategory::kTimeout, 0, nowNs());
+		for (std::size_t i = 0; i < node_count_; ++i)
+		{
+			snapshots_[i].state = NeutralState::kUnknown;
+			snapshots_[i].valid = false;
+		}
+		worst_state_.store(static_cast<std::uint8_t>(NeutralState::kUnknown), std::memory_order_relaxed);
+		state_channel_.publish(snapshots_); // 失鲜发布一次 (旧反馈重读不刷新)
+	}
+	prev_fresh_ = feedback_fresh;
+	return received || revoked;
+}
+
+void UdpMaster::stepWrite(std::uint64_t now, const NodeCommand * commands, std::uint64_t sequence, std::uint64_t published_ns)
+{
+	const bool cmd_live = sequence != 0;
+	const bool expired = cmd_live && timing_.expired(now, published_ns);
+
+	for (std::size_t i = 0; i < node_count_; ++i)
+	{
+		const auto & ns = *safety_[i];
+		const auto & node_spec = nodes_[i];
+		bool apply_dynamic = false;
+		NodeCommand effective_command{};
+		if (reset_beats_left_ > 0 && recovery_epoch_ == drive_stop_.epoch())
+		{
+			effective_command = NodeCommand{}; // 复位拍载荷全零化 (golden: 零化帧语义)
+		}
+		else if (drive_stop_.isLatched())
+		{
+			effective_command = ns.safetyStopCommand(); // 软停保持 (臂=锚定实测位零速; bus4=零占位)
+		}
+		else if (ns.state() == NeutralState::kFault)
+		{
+			effective_command = ns.disableCommand();
+		}
+		else if (ns.isDisableRequested())
+		{
+			effective_command = ns.disableCommand(); // 驱动断能 (显式操作员; 与软停分治)
+		}
+		else if (!cmd_live)
+		{
+			effective_command = idle_[i]; // 安全怠速 (命令流未开始/已被停止作废)
+		}
+		else if (!confirmed_[node_bus_[i]])
+		{
+			effective_command = idle_[i]; // 总线模式未确认: 不开放运动使能 (§12.1-5)
+		}
+		else if (expired || !prev_fresh_)
+		{
+			// 通信失效: 冻结最后锚定 (保持 pos + **零速**——不重发非零速度旧目标,
+			// R3; enable/增益保留 = 位置保持, 板看门狗由帧节拍维持)
+			effective_command = effective_commands_[i];
+			effective_command.speed = effective_command.tau = 0.0;
+		}
+		else if (ns.isEnableRequested())
+		{
+			effective_command = ns.enableCommand(); // 锚定实测位 (使能不产生运动)
 		}
 		else
 		{
-			// 门控后仍拒收 = 主站装配 bug (输入已全预校验) → 兜底全停帧, 绝不静默断流
-			std::fill(effective_commands_.begin(), effective_commands_.end(), NodeCommand{});
-			std::uint8_t safe_words[4] = {0, 0, 0, 0};
-			for (std::size_t b = 0; b < 4; ++b)
+			// 运动授权 (R4 分置): 臂 = enable 位证据 (kEnabled);
+			// bus4 = 模式确认证据 (confirmed 已过 + kReady——无使能位不捏造)
+			const bool authorized = node_chassis_[i] ? ns.state() == NeutralState::kReady : ns.state() == NeutralState::kEnabled;
+			const bool finite =
+				std::isfinite(commands[i].position) && std::isfinite(commands[i].speed) && std::isfinite(commands[i].kp) && std::isfinite(commands[i].kd) && std::isfinite(commands[i].tau);
+			const bool gains_ok = !node_spec.dynamic_gains || (node_spec.acceptsGains(commands[i].kp, commands[i].kd) && commands[i].kp <= 1023.5 && commands[i].kd <= 51.15);
+			if (authorized && finite && gains_ok)
 			{
-				safe_words[b] = pcl_done_[b] ? word_[b] : 0x00;
+				apply_dynamic = node_spec.dynamic_gains;
+				effective_command = commands[i]; // 正常命令流
 			}
-			if (unistackbot_protocol::encodeBoardControlV2(effective_commands_.data(), node_count_, layout_, safe_words, tx_, sizeof(tx_)))
+			else
 			{
-				tx_[0] = static_cast<std::uint8_t>(now & 0xFF);
-				timing_.tx(nowNs(), cmd_live ? last_cmd_seq_ : 0, cmd_publish_ns_);
-				(void)sendFrame(tx_, sizeof(tx_)); // The fallback is a stop frame, never a reset attempt.
-			}
-		}
-
-		timing_.finish();
-		if (reset_frame && sent)
-		{
-			--reset_beats_left_;
-			if (reset_beats_left_ == 0)
-			{
-				reset_done_beat_ = beat_; // R5: 此 beat 之后的合格帧才可作为清故障证据
+				effective_command = effective_commands_[i]; // 未授权/非有限值: 冻结
+				effective_command.speed = effective_command.tau = 0.0;
 			}
 		}
-
-		// PCL 0x72 补充字重发 (pending 总线; 每 25 拍一帧 ≈50ms@500Hz, 受控重试)
-		if ((beat_ % 25u) == 0u)
+		// Only authorized live frames may override the configured safe gains.
+		if (!apply_dynamic)
 		{
-			for (std::size_t b = 0; b < 3; ++b)
+			effective_command.kp = node_spec.dynamic_gains ? node_spec.default_kp : layout_.slots[i].pcl_kp;
+			effective_command.kd = node_spec.dynamic_gains ? node_spec.default_kd : layout_.slots[i].pcl_kd;
+		}
+		effective_commands_[i] = effective_command;
+	}
+	// 每总线模式字 (帧面): 复位拍全 Reset; PCL 0x72 未确认总线=查询形态 0x00
+	// (递减在发送后——两拍复位帧全程带 Reset 字)
+	const bool reset_frame = reset_beats_left_ > 0 && recovery_epoch_ == drive_stop_.epoch();
+	bool sent = false;
+	std::uint8_t words[4] = {0, 0, 0, 0};
+	for (std::size_t b = 0; b < 4; ++b)
+	{
+		if (reset_frame)
+		{
+			words[b] = unistackbot_protocol::kCtrlWordReset;
+		}
+		else if (pcl_done_[b])
+		{
+			words[b] = word_[b];
+		}
+		else
+		{
+			words[b] = 0x00;
+		}
+	}
+	if (unistackbot_protocol::encodeBoardControlV2(effective_commands_.data(), node_count_, layout_, words, tx_, sizeof(tx_)))
+	{
+		tx_[0] = static_cast<std::uint8_t>(now & 0xFF); // ts 滚动章
+		timing_.tx(nowNs(), sequence, published_ns);
+		sent = sendFrame(tx_, sizeof(tx_));
+	}
+	else
+	{
+		// 门控后仍拒收 = 主站装配 bug (输入已全预校验) → 兜底全停帧, 绝不静默断流
+		std::fill(effective_commands_.begin(), effective_commands_.end(), NodeCommand{});
+		std::uint8_t safe_words[4] = {0, 0, 0, 0};
+		for (std::size_t b = 0; b < 4; ++b)
+		{
+			safe_words[b] = pcl_done_[b] ? word_[b] : 0x00;
+		}
+		if (unistackbot_protocol::encodeBoardControlV2(effective_commands_.data(), node_count_, layout_, safe_words, tx_, sizeof(tx_)))
+		{
+			tx_[0] = static_cast<std::uint8_t>(now & 0xFF);
+			timing_.tx(nowNs(), sequence, published_ns);
+			(void)sendFrame(tx_, sizeof(tx_)); // The fallback is a stop frame, never a reset attempt.
+		}
+	}
+
+	timing_.finish();
+	if (reset_frame && sent)
+	{
+		--reset_beats_left_;
+		if (reset_beats_left_ == 0)
+		{
+			reset_done_beat_ = beat_; // R5: 此 beat 之后的合格帧才可作为清故障证据
+		}
+	}
+
+	// PCL 0x72 补充字重发 (pending 总线; 每 25 拍一帧 ≈50ms@500Hz, 受控重试)
+	if (beat_ > 0 && (beat_ % 25u) == 0u)
+	{
+		for (std::size_t b = 0; b < 3; ++b)
+		{
+			if (pcl_pending_[b])
 			{
-				if (pcl_pending_[b])
+				if (unistackbot_protocol::encodePclConfigFrame(static_cast<std::uint8_t>(b), pcl_params_[b], pcl_tx_, sizeof(pcl_tx_)))
 				{
-					if (unistackbot_protocol::encodePclConfigFrame(static_cast<std::uint8_t>(b), pcl_params_[b], pcl_tx_, sizeof(pcl_tx_)))
-					{
-						pcl_tx_[0] = static_cast<std::uint8_t>(now & 0xFF);
-						(void)sendFrame(pcl_tx_, sizeof(pcl_tx_));
-					}
+					pcl_tx_[0] = static_cast<std::uint8_t>(now & 0xFF);
+					(void)sendFrame(pcl_tx_, sizeof(pcl_tx_));
 				}
 			}
 		}
 	}
 }
 
+bool UdpMaster::syncRead(std::vector<NodeSnapshot> & out)
+{
+	if (!running_.load(std::memory_order_acquire) || !external_driven_ || out.size() < node_count_)
+	{
+		return false;
+	}
+	if (!stepRead(nowNs()))
+	{
+		return false;
+	}
+	std::copy(snapshots_.begin(), snapshots_.end(), out.begin());
+	return true;
+}
+
+void UdpMaster::syncWrite(const NodeCommand * commands, std::size_t count)
+{
+	if (!running_.load(std::memory_order_acquire) || !external_driven_)
+	{
+		return;
+	}
+	const auto now = nowNs();
+	applyIntents();
+	const bool live = commands && count == node_count_ && !recovered_this_cycle_ && !drive_stop_.isLatched();
+	stepWrite(now, commands, live ? ++direct_sequence_ : 0, now);
+}
+
 void UdpMaster::publishCommand(const NodeCommand * cmds, std::size_t count)
 {
-	if (cmds == nullptr || count != node_count_)
+	if (external_driven_ || cmds == nullptr || count != node_count_)
 	{
 		return; // 交换层尺寸契约 (调用方 bug 静默忽略)
 	}

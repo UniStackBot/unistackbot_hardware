@@ -155,12 +155,26 @@ enum class TimingMode : std::uint8_t
 	kHardwarePaced = 3
 };
 
+enum class MasterExecutionMode : std::uint8_t
+{
+	kThreaded = 0,
+	kExternalDriven = 1,
+};
+
 struct MasterTimingCapabilities
 {
 	bool supports_detached = true;
 	bool supports_time_grid = false;
 	bool supports_phase_lock = false;
 	bool supports_hardware_paced = false;
+
+	bool supports_threaded = true;
+	bool supports_external_driven = false;
+
+	[[nodiscard]] bool supportsExecution(MasterExecutionMode mode) const noexcept
+	{
+		return (mode == MasterExecutionMode::kThreaded && supports_threaded) || (mode == MasterExecutionMode::kExternalDriven && supports_external_driven);
+	}
 
 	bool supports(TimingMode mode) const noexcept
 	{
@@ -213,6 +227,9 @@ struct MasterConfig
 	std::vector<RawGpioSpec> gpios;
 	double command_timeout_s = 0.0; // 0: automatic, negative: offline opt-out
 	TimingMode timing_mode = TimingMode::kDetached;
+	MasterExecutionMode execution_mode = MasterExecutionMode::kThreaded;
+	std::uint32_t max_rx_frames_per_cycle = 0;
+	std::uint64_t io_budget_ns = 0;
 };
 
 // 禁动轴 (motion=false) 的通用安全保持策略
@@ -321,6 +338,20 @@ public:
 	[[nodiscard]] virtual bool start(const MasterConfig & cfg) = 0;
 	// 停止并释放 (阻塞到泵线程退出; 安全语义: 帧停 → 驱动器看门狗兜底)
 	virtual void stop() = 0;
+
+	// External-driven mode has one I/O owner. Stop that owner before stop().
+	// In threaded mode these calls leave the transport untouched.
+	[[nodiscard]] virtual bool syncRead(std::vector<NodeSnapshot> &)
+	{
+		return false;
+	}
+	virtual void syncWrite(const unistackbot_protocol::NodeCommand *, std::size_t)
+	{
+	}
+	void syncWrite(const std::vector<unistackbot_protocol::NodeCommand> & commands)
+	{
+		syncWrite(commands.data(), commands.size());
+	}
 
 	// 命令面: 覆盖写取最新 (非阻塞, 永不等待)。n 必须 == 启动段节点数 (不符=调用方 bug,
 	// 静默忽略——交换层尺寸契约)。

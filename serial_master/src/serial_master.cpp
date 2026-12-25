@@ -157,6 +157,11 @@ bool SerialMaster::start(const MasterConfig & config)
 		ULOG_ERROR("SerialMaster: GPIO dispatch is unsupported");
 		return false;
 	}
+	if (config.execution_mode == unistackbot_bus::MasterExecutionMode::kExternalDriven)
+	{
+		ULOG_ERROR("SerialMaster: external_driven is unsupported for serial polling");
+		return false;
+	}
 	if (!timing_.configure(config, timingCapabilities()))
 	{
 		return false;
@@ -164,8 +169,7 @@ bool SerialMaster::start(const MasterConfig & config)
 	// rate_hz 边界防护 (与 UdpMaster::start() 同口径): NaN/+Inf、非正值、超 1GHz
 	// (period_ns 归零) 与 kNsPerSec/rate ≥ INT64_MAX (1e-12 级频率强转溢出) 装配期拒绝;
 	// 节点数过多使整数时隙 slot_ns == 0 → 循环里 behind / slot_ns 除零, 同样拒绝。
-	if (!std::isfinite(config.rate_hz) || !(config.rate_hz > 0.0) || config.nodes.empty() ||
-		config.rate_hz > static_cast<double>(kNsPerSec) ||
+	if (!std::isfinite(config.rate_hz) || !(config.rate_hz > 0.0) || config.nodes.empty() || config.rate_hz > static_cast<double>(kNsPerSec) ||
 		static_cast<double>(kNsPerSec) / config.rate_hz >= static_cast<double>(INT64_MAX))
 	{
 		return false;

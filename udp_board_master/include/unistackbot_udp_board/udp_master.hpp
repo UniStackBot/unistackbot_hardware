@@ -64,6 +64,11 @@ public:
 	[[nodiscard]] bool start(const unistackbot_bus::MasterConfig & cfg) override;
 	void stop() override;
 
+	[[nodiscard]] unistackbot_bus::MasterTimingCapabilities timingCapabilities() const override;
+	[[nodiscard]] bool syncRead(std::vector<unistackbot_bus::NodeSnapshot> & out) override;
+	void syncWrite(const unistackbot_protocol::NodeCommand * commands, std::size_t count) override;
+	using MasterBase::syncWrite;
+
 	void publishCommand(const unistackbot_protocol::NodeCommand * cmds, std::size_t n) override;
 	[[nodiscard]] bool takeState(std::vector<unistackbot_bus::NodeSnapshot> & out) override;
 
@@ -112,6 +117,9 @@ public:
 
 private:
 	void pumpMain();
+	void applyIntents();
+	bool stepRead(std::uint64_t now);
+	void stepWrite(std::uint64_t now, const unistackbot_protocol::NodeCommand * commands, std::uint64_t sequence, std::uint64_t published_ns);
 	[[nodiscard]] bool openSocket(const std::string & endpoint);
 
 	[[nodiscard]] bool sendFrame(const std::uint8_t * data, std::size_t size);
@@ -145,6 +153,10 @@ private:
 	std::uint16_t bind_port_{0};
 	// 总线线程
 	std::thread pump_thread_;
+	bool external_driven_ = false;
+	bool recovered_this_cycle_ = false;
+	std::size_t rx_cap_ = 8;
+	std::uint64_t direct_sequence_ = 0;
 	std::atomic<bool> running_{false};
 	// ── 意图邮箱 (A批 R6: 外部线程只写此处; 泵消费后清零) ──
 	unistackbot_bus::DriveStop drive_stop_;
@@ -179,7 +191,6 @@ private:
 	std::uint64_t reset_done_beat_{0}; // R5: 此 beat 之后的合格帧才可 confirm
 	std::uint64_t beat_{0};
 	std::uint8_t tx_[278];
-	std::uint8_t rx_[474];
 	std::uint8_t pcl_tx_[278];
 	std::uint8_t scratch_[1024]; // R11: 大接收缓冲 (区分恰好 474 与超长截断)
 };

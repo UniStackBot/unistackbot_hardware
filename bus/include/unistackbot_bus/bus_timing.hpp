@@ -30,6 +30,21 @@ public:
 	// Called before opening a transport. No floating point conversions in the pump.
 	bool configure(const MasterConfig & cfg, MasterTimingCapabilities caps)
 	{
+		if (!caps.supportsExecution(cfg.execution_mode))
+		{
+			ULOG_ERROR("unsupported master execution_mode=%u", static_cast<unsigned>(cfg.execution_mode));
+			return false;
+		}
+		if (cfg.execution_mode == MasterExecutionMode::kExternalDriven && cfg.timing_mode != TimingMode::kDetached)
+		{
+			ULOG_ERROR("external_driven requires detached timing");
+			return false;
+		}
+		if (cfg.execution_mode == MasterExecutionMode::kThreaded && cfg.io_budget_ns != 0)
+		{
+			ULOG_ERROR("io_budget_us requires external_driven");
+			return false;
+		}
 		if (!caps.supports(cfg.timing_mode))
 		{
 			ULOG_ERROR("unsupported timing_mode=%u (requires detached)", static_cast<unsigned>(cfg.timing_mode));

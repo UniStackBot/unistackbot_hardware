@@ -211,7 +211,7 @@ RawBusSpec busSpec(const Node & bus_config, const std::string & name)
 	keys(
 		bus_config, name,
 		{"backend", "endpoint", "connection", "protocol", "statemachine", "rate_hz", "wait_ready_s", "timing_mode", "command_timeout_s", "baudrate", "stale_cycles", "feedback_timeout_s",
-		"board_ctrl_words", "board_layout_file", "export_bus_state", "scheduling"});
+		"board_ctrl_words", "board_layout_file", "export_bus_state", "scheduling", "execution_mode", "io_budget_us", "max_rx_frames_per_cycle"});
 	RawBusSpec raw;
 	auto & bus_parameters = raw.bus_params;
 	raw.bus = bus_parameters["bus"] = choice(bus_config["backend"], "backend", {"canfd", "serial", "udp"});
@@ -287,8 +287,28 @@ RawBusSpec busSpec(const Node & bus_config, const std::string & name)
 		}
 		bus_parameters["board_ctrl_words"] = out.str();
 	}
-	const Node scheduling = section(bus_config, "scheduling");
+	const Node scheduling = bus_config["scheduling"] && bus_config["scheduling"].IsNull() ? Node(YAML::NodeType::Map) : section(bus_config, "scheduling");
 	keys(scheduling, "scheduling", {"thread_priority", "cpu_affinity"});
+	const std::string execution = bus_config["execution_mode"] ? choice(bus_config["execution_mode"], "execution_mode", {"threaded", "external_driven"}) : "threaded";
+	if (bus_config["execution_mode"])
+	{
+		bus_parameters["execution_mode"] = execution;
+	}
+	if (execution == "external_driven")
+	{
+		require(raw.bus != "serial", "serial does not support external_driven");
+		require(scheduling.size() == 0, "external_driven excludes scheduling");
+		require(!bus_config["timing_mode"] || bus_parameters.at("timing_mode") == "detached", "external_driven requires detached timing");
+	}
+	if (bus_config["io_budget_us"])
+	{
+		require(execution == "external_driven", "io_budget_us requires external_driven");
+		bus_parameters["io_budget_us"] = integer(bus_config["io_budget_us"], "io_budget_us", 1, UINT64_MAX / 1000);
+	}
+	if (bus_config["max_rx_frames_per_cycle"])
+	{
+		bus_parameters["max_rx_frames_per_cycle"] = integer(bus_config["max_rx_frames_per_cycle"], "max_rx_frames_per_cycle", 1, UINT32_MAX);
+	}
 	for (const auto & item : scheduling)
 	{
 		const std::string field = item.first.Scalar();

@@ -143,12 +143,51 @@ bool configureTiming(MasterConfig & cfg, std::string & error)
 	{
 		return false;
 	}
+	const auto execution = cfg.bus_params.find("execution_mode");
+	if (execution != cfg.bus_params.end())
+	{
+		if (execution->second == "external_driven")
+		{
+			cfg.execution_mode = MasterExecutionMode::kExternalDriven;
+		}
+		else if (execution->second != "threaded")
+		{
+			error = "invalid execution_mode=" + execution->second;
+			return false;
+		}
+	}
+	std::uint64_t budget_us = 0;
+	if (!number(cfg.bus_params, "io_budget_us", budget_us, error) || !number(cfg.bus_params, "max_rx_frames_per_cycle", cfg.max_rx_frames_per_cycle, error))
+	{
+		return false;
+	}
+	if (cfg.bus_params.count("io_budget_us") && (budget_us == 0 || budget_us > UINT64_MAX / 1000 || cfg.execution_mode != MasterExecutionMode::kExternalDriven))
+	{
+		error = "io_budget_us must be positive and requires external_driven";
+		return false;
+	}
+	if (cfg.bus_params.count("max_rx_frames_per_cycle") && cfg.max_rx_frames_per_cycle == 0)
+	{
+		error = "max_rx_frames_per_cycle must be positive";
+		return false;
+	}
+	cfg.io_budget_ns = budget_us * 1000;
+	if (cfg.execution_mode == MasterExecutionMode::kExternalDriven && (cfg.bus_params.count("cpu_affinity") || cfg.bus_params.count("thread_priority")))
+	{
+		error = "external_driven excludes bus thread scheduling";
+		return false;
+	}
 	const auto it = cfg.bus_params.find("timing_mode");
 	if (it == cfg.bus_params.end())
 	{
 		return true;
 	}
 	const auto & mode = it->second;
+	if (cfg.execution_mode == MasterExecutionMode::kExternalDriven && mode != "detached")
+	{
+		error = "external_driven requires detached timing";
+		return false;
+	}
 	if (mode == "detached")
 	{
 		cfg.timing_mode = TimingMode::kDetached;

@@ -115,6 +115,65 @@ std::vector<NodeSnapshot> states(CanFdMaster & m)
 	(void)m.takeState(out);
 	return out;
 }
+void checkExternal(const char * master_if, const char * motor_if)
+{
+	CanFdMaster master;
+	auto config = makeCfg(master_if);
+	config.execution_mode = unistackbot_bus::MasterExecutionMode::kExternalDriven;
+	config.max_rx_frames_per_cycle = 1;
+	config.stale_cycles = 3;
+	config.nodes.resize(1);
+	std::vector<NodeCommand> commands(1);
+	std::vector<NodeSnapshot> state(1);
+	check(master.timingCapabilities().supportsExecution(config.execution_mode), "external CAN capability");
+	if (!master.start(config))
+	{
+		check(false, "external CAN starts");
+		return;
+	}
+	spin(12);
+	check(master.telemetry().tx_frames == 0 && !master.syncRead(state), "external CAN starts idle without a pump");
+
+	FakeMotor motor(config.nodes[0].can_send_id, config.nodes[0].can_recv_id, DmMotorType::kDm4310, motor_if);
+	motor.start();
+	auto round = [&]
+	{
+		master.syncWrite(commands);
+		spin(4);
+		return master.syncRead(state);
+	};
+	for (int index = 0; index < 25 && !state[0].valid; ++index)
+	{
+		(void)round();
+	}
+	check(state[0].valid && state[0].stamp_ns > 0, "external CAN feedback returns");
+	const auto last = state[0].stamp_ns;
+	motor.set_silent(true);
+	for (int index = 0; index < 10; ++index)
+	{
+		(void)round();
+	}
+	check(!state[0].valid && state[0].stamp_ns >= last, "external CAN stale feedback revoked");
+	if (std::string_view(master_if).substr(0, 4) == "vcan")
+	{
+		check(sendCanError(master_if, CAN_ERR_BUSOFF), "external CAN inject BUSOFF");
+		check(sendCanError(master_if, CAN_ERR_PROT), "external CAN queue another frame above RX cap");
+		(void)master.syncRead(state);
+		check(master.busHealth().stop_latched && master.telemetry().rx_capped > 0, "external CAN BUSOFF latched and drain capped");
+		const auto sent = master.telemetry().tx_frames;
+		master.syncWrite(commands);
+		check(master.telemetry().tx_frames == sent, "external CAN BUSOFF suppresses TX");
+		(void)master.syncRead(state);
+		check(sendCanError(master_if, CAN_ERR_RESTARTED), "external CAN inject restart");
+		(void)master.syncRead(state);
+		check(master.busHealth().stop_latched, "external CAN restart cannot release latch");
+		master.clearFault();
+		(void)master.syncRead(state);
+		check(!master.busHealth().stop_latched, "external CAN explicitly recovers after link restart");
+	}
+	master.stop();
+}
+
 } // namespace
 
 int main(int argc, char ** argv)
@@ -124,6 +183,8 @@ int main(int argc, char ** argv)
 	const char * master_if = argc > 1 ? argv[1] : "can0";
 	const char * motor_if = argc > 2 ? argv[2] : "can1";
 	std::printf("台架: 主站@%s ↔ FakeMotor@%s (物理环回线)\n", master_if, motor_if);
+
+	checkExternal(master_if, motor_if);
 
 	// ---- [装配] 校验拒绝路径 (配置错误不碰硬件) ----
 	{

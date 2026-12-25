@@ -432,6 +432,14 @@ int main(int argc, char ** argv)
 				return unistackbot_statemachine::createNodeSafety("unitree_im");
 			}),
 		"P37 registered serial safety");
+	{
+		SerialMaster master;
+		MasterConfig config;
+		config.endpoint = "/dev/ptmx";
+		config.rate_hz = 500;
+		config.execution_mode = unistackbot_bus::MasterExecutionMode::kExternalDriven;
+		check(!master.timingCapabilities().supportsExecution(config.execution_mode) && !master.start(config) && !master.running(), "serial rejects direct execution before opening the device");
+	}
 	testPtyFreshness();
 	if (argc == 2 && std::strcmp(argv[1], "--pty-only") == 0)
 	{

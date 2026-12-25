@@ -69,6 +69,11 @@ public:
 
 	[[nodiscard]] bool start(const unistackbot_bus::MasterConfig & cfg) override;
 	void stop() override;
+	[[nodiscard]] unistackbot_bus::MasterTimingCapabilities timingCapabilities() const override;
+	[[nodiscard]] bool syncRead(std::vector<unistackbot_bus::NodeSnapshot> & out) override;
+	void syncWrite(const unistackbot_protocol::NodeCommand * commands, std::size_t count) override;
+	using MasterBase::syncWrite;
+
 	void publishCommand(const unistackbot_protocol::NodeCommand * cmds, std::size_t n) override;
 	using MasterBase::publishCommand; // vector 便利重载不因 override 遮蔽
 	[[nodiscard]] bool takeState(std::vector<unistackbot_bus::NodeSnapshot> & out) override;
@@ -116,9 +121,12 @@ private:
 	void canfdPublishAggregate(); // FIX-4b: state() 聚合面
 	// ── 总线循环结构 (全部总线线程侧调用; 详见文件头注释) ──
 	void busLoopMain();
-	void rxDrain(std::size_t cap);
-	void txOne(std::size_t k);
-	void publishSnapshot();
+	bool rxDrain(std::size_t cap);
+	void applyIntents();
+	bool stepRead();
+	void stepWrite(const unistackbot_protocol::NodeCommand * commands);
+	void txOne(std::size_t k, const unistackbot_protocol::NodeCommand * direct_commands);
+	bool publishSnapshot();
 
 	struct Impl;
 

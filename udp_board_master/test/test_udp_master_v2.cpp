@@ -235,6 +235,69 @@ static void checkStartConfig()
 	check(!master.start(config), "P37 UDP rejects invalid CPU affinity");
 }
 
+static void checkExternal()
+{
+	Responder responder;
+	std::thread peer(
+		[&]
+		{
+			responder.loop(23186);
+		});
+	UdpMaster master;
+	auto config = baseCfg();
+	config.execution_mode = unistackbot_bus::MasterExecutionMode::kExternalDriven;
+	config.max_rx_frames_per_cycle = 1;
+	std::vector<unistackbot_bus::NodeSnapshot> state(2);
+	std::vector<NodeCommand> commands(2);
+	check(master.timingCapabilities().supportsExecution(config.execution_mode), "external UDP capability");
+	const bool started = master.start(config);
+	check(started, "external UDP starts");
+	if (started)
+	{
+		msleep(20);
+		check(responder.frames.load() == 0 && !master.syncRead(state), "external UDP has no hidden pump");
+		const auto cycle = [&]
+		{
+			master.syncWrite(commands);
+			msleep(3);
+			(void)master.syncRead(state);
+		};
+		for (int index = 0; index < 30 && !state[0].valid; ++index)
+		{
+			cycle();
+		}
+		check(state[0].valid && state[0].stamp_ns > 0, "external UDP synchronous round trip");
+		Injector injector;
+		injector.open();
+		const char invalid = 0;
+		injector.send_to(23190, &invalid, sizeof(invalid));
+		injector.send_to(23190, &invalid, sizeof(invalid));
+		(void)master.syncRead(state);
+		check(master.busHealth().category == unistackbot_bus::BusErrorCategory::kOverrun, "external UDP reports capped RX");
+		close(injector.s);
+		(void)master.syncRead(state);
+		master.quickStop();
+		cycle();
+		check(master.busHealth().stop_latched, "external UDP quick stop persists");
+		master.clearFault();
+		for (int index = 0; index < 25 && master.busHealth().stop_latched; ++index)
+		{
+			cycle();
+		}
+		check(!master.busHealth().stop_latched, "external UDP clearFault recovery");
+		responder.mode.store(Responder::kSilent);
+		msleep(175);
+		(void)master.syncRead(state);
+		msleep(175);
+		const auto stamp = state[0].stamp_ns;
+		check(!state[0].valid || master.syncRead(state), "external UDP publishes stale revocation");
+		check(!state[0].valid && state[0].stamp_ns == stamp, "external UDP stale stamp freezes");
+		master.stop();
+	}
+	responder.run.store(false);
+	peer.join();
+}
+
 int main(int argc, char ** argv)
 {
 	checkStartConfig();
@@ -242,6 +305,7 @@ int main(int argc, char ** argv)
 	{
 		return fails ? 1 : 0;
 	}
+	checkExternal();
 	Responder resp;
 	std::thread rt(
 		[&]
